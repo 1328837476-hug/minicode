@@ -1,0 +1,19 @@
+{
+  "name": "minicode",
+  "private": true,
+  "version": "0.0.0",
+  "description": "TS translation of coding_agent_from_scratch.py (incomplete, intentional)",
+  "type": "module",
+  "scripts": {
+    "start": "tsx coding_agent_from_scratch.ts"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "openai": "^4.104.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
