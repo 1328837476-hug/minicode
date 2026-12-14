@@ -1,0 +1,13 @@
+{
+  "disabledTools": [],
+  "checks": {
+    "tsc": {
+      "preset": "typecheck",
+      "description": "检查项目的 TypeScript 类型"
+    },
+    "run_hello": {
+      "script": "hello.ts",
+      "description": "运行本地练习脚本"
+    }
+  }
+}

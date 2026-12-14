@@ -11,21 +11,27 @@ export type EditPlan = {
   path: string;
   newContent: string;
 } & (
-  | { action: "create"; originalContent: null }
+  | { action: "create"; originalContent: null; missingParent?: string }
   | { action: "overwrite"; originalContent: string }
   | { action: "edit"; originalContent: string; start: number; length: number }
+  | { action: "delete"; originalContent: string; device: bigint; inode: bigint; changed: bigint }
 );
 
 export type PrepareEditResult = { success: true; plan: EditPlan } | ToolFailure;
 
+export type ToolParameters = {
+  type: "object";
+  properties: Record<string,
+    | { type: "string"; description?: string; enum?: string[] }
+    | { type: "integer"; description?: string; minimum?: number; maximum?: number }
+  >;
+  required: string[];
+};
+
 export type ToolDef = {
   pathArg?: "filename" | "path";
   description: string;
-  parameters: {
-    type: "object";
-    properties: Record<string, { type: "string"; description?: string }>;
-    required: string[];
-  };
+  parameters: ToolParameters;
 } & (
   | { fn: (args: Record<string, string>) => ToolResult }
   | {

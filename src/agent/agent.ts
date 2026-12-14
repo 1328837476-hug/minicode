@@ -1,24 +1,23 @@
+import type { requestPermission } from "../cli/confirm.js";
 import { logger } from "../cli/logger.js";
 import { MAX_STEPS } from "../config.js";
-import type { AssistantMessage, ChatMessage } from "../llm/types.js";
+import { executeLlmCall } from "../llm/deepseek.js";
+import type { ChatMessage } from "../llm/types.js";
+import { createTurnApproval } from "../tools/approval.js";
+import { executeToolCall } from "../tools/executor.js";
 import type { ToolResult } from "../tools/types.js";
-
-interface AgentDependencies {
-  executeLlmCall(conversation: ChatMessage[]): Promise<AssistantMessage>;
-  executeToolCall(name: string, rawArgs: string, step: number): Promise<ToolResult>;
-}
 
 export async function runAgentTurn(
   conversation: ChatMessage[],
-  { executeLlmCall, executeToolCall }: AgentDependencies,
+  prompt?: typeof requestPermission,
 ): Promise<void> {
+  const confirm = createTurnApproval(prompt);
   for (let step = 1; step <= MAX_STEPS; step++) {
     const message = await executeLlmCall(conversation);
     const calls = message.tool_calls ?? [];
-    const text = message.content || message.refusal;
-    if (text?.trim()) logger.assistant(text);
-
     if (!calls.length) {
+      const text = message.content || message.refusal;
+      if (text?.trim()) logger.assistant(text);
       conversation.push({ role: "assistant", content: text });
       return;
     }
@@ -37,7 +36,7 @@ export async function runAgentTurn(
           },
         };
       } else {
-        result = await executeToolCall(name, rawArgs, step);
+        result = await executeToolCall(name, rawArgs, step, confirm);
         if (!result.success && result.error.code === "USER_DENIED") {
           skipRemaining = true;
         }

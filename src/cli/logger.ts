@@ -1,18 +1,18 @@
-import * as path from "node:path";
 import { stderr, stdout } from "node:process";
 import type OpenAI from "openai";
+import { collapseReplyEchoes } from "./reply.js";
 
 const configured = process.env.MINICODE_LOG_LEVEL?.trim().toLowerCase();
 const level = configured || (process.env.MINICODE_DEBUG === "1" ? "debug" : "normal");
 const verbose = level === "verbose" || level === "debug";
-const logLlmResponse = process.env.MINICODE_LOG_LLM_RESPONSE === "1";
+const responseLog = process.env.MINICODE_LOG_LLM_RESPONSE;
 const color = stdout.isTTY && !process.env.NO_COLOR && process.env.TERM !== "dumb";
 
-function paint(code: number, text: string): string {
+export function paint(code: number, text: string): string {
   return color ? `\x1b[${code}m${text}\x1b[0m` : text;
 }
 
-function terminalText(text: string): string {
+export function terminalText(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(
     /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g,
     (char) => char === "\r" ? "\\r" : `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
@@ -28,39 +28,44 @@ function summary(data: Record<string, unknown>): string {
   if (typeof data.content === "string") return `读取 ${data.content.length} 个字符`;
   if (Array.isArray(data.files)) return `${data.files.length} 个目录项`;
   if (typeof data.exit_code === "number") return `退出码 ${data.exit_code}`;
+  if (data.action === "create_directory") return "目录已创建";
+  if (data.action === "directory_exists") return "目录已存在";
   if (data.action === "create") return "已新建";
   if (data.action === "overwrite") return "已覆盖";
   if (data.action === "edit") return "已修改";
+  if (data.action === "delete") return "已删除";
   return "";
-}
-
-function diffLines(marker: "+" | "-", content: string): string[] {
-  if (!content) return [];
-  const lines = terminalText(content).split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  const border = paint(90, "│");
-  return lines.map((line) => `${border} ${paint(marker === "+" ? 32 : 31, `${marker} ${line}`)}`);
 }
 
 function marker(selected: boolean): string {
   return selected ? paint(96, "❯") : " ";
 }
 
-function canMoveCursor(): boolean {
-  return stdout.isTTY && process.env.TERM !== "dumb" && !(stdout.columns > 0 && stdout.columns < 9);
+function canMoveCursor(count: number): boolean {
+  return stdout.isTTY && process.env.TERM !== "dumb" && stdout.columns >= (count >= 3 ? 48 : 21);
 }
 
 export const logger = {
   userPrompt: `${paint(94, "You")}: `,
 
   assistant(text: string) {
-    stdout.write(`\n${paint(93, "Assistant")}: ${terminalText(text)}\n\n`);
+    stdout.write(`\n${paint(93, "Assistant")}: ${terminalText(collapseReplyEchoes(text))}\n\n`);
   },
 
   model(response: OpenAI.Chat.ChatCompletion, elapsedMs: number) {
-    if (logLlmResponse) {
+    if (responseLog === "full") {
       const json = terminalText(JSON.stringify(response, null, 2));
       stdout.write(`\n========  LLM输出  ========\n${json}\n========  LLM输出结束  ========\n\n`);
+    } else if (responseLog === "1") {
+      const message = response.choices[0]?.message;
+      const calls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
+      const parts = ["LLM输出结束", `正文 ${(message?.content || message?.refusal || "").length} 字符`];
+      for (const call of calls.slice(0, 3)) {
+        const tool = call?.function;
+        if (tool) parts.push(`${field(tool.name ?? "未知工具")}（参数 ${tool.arguments?.length ?? 0} 字符）`);
+      }
+      if (calls.length > 3) parts.push(`另有 ${calls.length - 3} 次调用`);
+      stdout.write(`${paint(90, parts.join(" · "))}\n`);
     }
     if (!verbose) return;
     const usage = response.usage;
@@ -97,46 +102,22 @@ export const logger = {
     stdout.write(`    ${paint(31, "✗")} ${field(name)} · ${field(code)} · ${field(message)}\n`);
   },
 
-  diff(
-    action: "create" | "edit" | "overwrite",
-    filename: string,
-    before: string | null,
-    after: string,
-    line?: number,
-  ) {
-    const labels = { create: "新建文件", edit: "替换文本", overwrite: "覆盖整个文件" };
-    const target = terminalText(JSON.stringify(filename.split(path.sep).join("/")));
-    const heading = `${labels[action]}  ${target}${line ? ` · 第 ${line} 行起` : ""}`;
-    const removed = diffLines("-", before ?? "");
-    const added = diffLines("+", after);
-    const counts = `${paint(32, `+${added.length}`)} ${paint(31, `-${removed.length}`)}`;
-    const block = [
-      `${paint(90, "╭─")} ${heading}`,
-      removed.join("\n"),
-      added.join("\n"),
-      `${paint(90, "╰─")} ${counts}  ${target}`,
-    ];
-    stdout.write(`\n${block.filter(Boolean).join("\n")}\n`);
-  },
-
-  permission(message: string) {
-    const compact = stdout.columns > 0 && stdout.columns < 18;
-    const yes = compact ? "Y" : "允许一次";
-    const no = compact ? "N" : "拒绝";
-    const movable = canMoveCursor();
-    stdout.write(
-      `\n${terminalText(message)}（↑↓ 选择，回车确认，Y/N 快捷键）\n\n` +
-      `    1. ${yes}\n  ${marker(movable)} 2. ${no}` +
-      (movable ? "" : "\n❯ 2"),
+  permission(message: string, labels: string[], selected: number) {
+    const movable = canMoveCursor(labels.length);
+    const rows = labels.map((label, index) =>
+      `  ${marker(movable && index === selected)} ${index + 1}. ${label}`,
     );
+    stdout.write(`\n${terminalText(message)}（↑↓ 选择，回车确认）\n\n${rows.join("\n")}`);
+    if (!movable) stdout.write(`\n❯ ${selected + 1}`);
   },
 
-  selection(allow: boolean) {
-    if (!canMoveCursor()) {
-      stdout.write(`\r❯ ${allow ? 1 : 2}`);
+  selection(selected: number, count: number) {
+    if (!canMoveCursor(count)) {
+      stdout.write(`\r❯ ${selected + 1}`);
       return;
     }
-    stdout.write(`\r\x1b[1A  ${marker(allow)}\r\x1b[1B  ${marker(!allow)}\r`);
+    const markers = Array.from({ length: count }, (_, index) => `  ${marker(index === selected)}`);
+    stdout.write(`\r\x1b[${count - 1}A${markers.join("\r\x1b[1B")}\r`);
   },
 
   permissionEnd() {

@@ -1,25 +1,53 @@
 import { stdin as input, stdout as output } from "node:process";
 import { logger } from "./logger.js";
 
-export async function requestPermission(message: string): Promise<boolean> {
-  if (!input.isTTY || !output.isTTY || input.readableEnded || input.destroyed) return false;
-  let allow = false;
-  logger.permission(message);
+const labels = {
+  once: "允许一次（Y）",
+  deny: "拒绝（N）",
+  turn: "本轮允许建目录及新建、修改文件（A）",
+  details: "展开完整改动（D）",
+};
+type Choice = keyof typeof labels;
+
+export async function requestPermission(
+  message: string,
+  isEdit: boolean,
+  expand?: () => void,
+): Promise<Exclude<Choice, "details">> {
+  const options: Choice[] = isEdit ? ["once", "deny", "turn"] : ["once", "deny"];
+  if (expand) {
+    const choice = await selectChoice(message, [...options, "details"]);
+    if (choice !== "details") return choice;
+    expand();
+  }
+  const choice = await selectChoice(message, options);
+  return choice === "details" ? "deny" : choice;
+}
+
+async function selectChoice(message: string, options: Choice[]): Promise<Choice> {
+  if (!input.isTTY || !output.isTTY || input.readableEnded || input.destroyed) return "deny";
+  let selected = options.indexOf("deny");
+  logger.permission(message, options.map(option => labels[option]), selected);
 
   const wasRaw = input.isRaw;
   const wasPaused = input.isPaused();
-  let finish: (approved: boolean) => void;
-  const choice = new Promise<boolean>((resolve) => { finish = resolve; });
-  const cancel = () => finish(false);
+  let finish: (choice: Choice) => void;
+  const choice = new Promise<Choice>((resolve) => { finish = resolve; });
+  const cancel = () => finish("deny");
   const onData = (chunk: Buffer | string) => {
     const key = chunk.toString();
     if (key === "\x1b[A" || key === "\x1b[B" || key === "\x1bOA" || key === "\x1bOB") {
-      allow = !allow;
-      logger.selection(allow);
+      const direction = key.endsWith("A") ? -1 : 1;
+      selected = (selected + direction + options.length) % options.length;
+      logger.selection(selected, options.length);
     } else if (key === "\r" || key === "\n") {
-      finish(allow);
+      finish(options[selected]);
     } else if (key === "y" || key === "Y") {
-      finish(true);
+      finish("once");
+    } else if (options.includes("turn") && (key === "a" || key === "A")) {
+      finish("turn");
+    } else if (options.includes("details") && (key === "d" || key === "D")) {
+      finish("details");
     } else if (key === "n" || key === "N" || key === "\x1b" || key === "\x03" || key === "\x04") {
       cancel();
     }
@@ -32,9 +60,9 @@ export async function requestPermission(message: string): Promise<boolean> {
     input.once("close", cancel);
     input.once("error", cancel);
     input.resume();
-    const approved = await choice;
-    if (approved !== allow) logger.selection(approved);
-    return approved;
+    const result = await choice;
+    if (result !== options[selected]) logger.selection(options.indexOf(result), options.length);
+    return result;
   } finally {
     input.off("data", onData);
     input.off("end", cancel);

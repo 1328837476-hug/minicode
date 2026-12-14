@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { logger } from "../cli/logger.js";
+import { withModelSpinner } from "../cli/spinner.js";
 import { TOOL_REGISTRY } from "../tools/registry.js";
 import type { AssistantMessage, ChatMessage } from "./types.js";
 
@@ -20,17 +21,17 @@ function buildOpenAITools() {
 }
 
 export async function executeLlmCall(conversation: ChatMessage[]): Promise<AssistantMessage> {
+  const tools = buildOpenAITools();
   const request = {
     messages: conversation,
     model: "deepseek-flash",
     thinking: { type: "enabled" as const },
     reasoning_effort: "high" as const,
     stream: false as const,
-    tools: buildOpenAITools(),
-    tool_choice: "auto" as const,
+    ...(tools.length ? { tools, tool_choice: "auto" as const } : {}),
   };
   const start = performance.now();
-  const response = await deepseekClient.chat.completions.create(request);
+  const response = await withModelSpinner(() => deepseekClient.chat.completions.create(request));
   logger.model(response, performance.now() - start);
 
   const message = response.choices[0]?.message;

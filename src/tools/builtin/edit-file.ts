@@ -1,11 +1,13 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { pathRestriction } from "../../security/workspace.js";
+import { createDirectory } from "./create-directory.js";
 import type { EditPlan, PrepareEditResult, ToolDef, ToolResult } from "../types.js";
 
 export const editFileTool: ToolDef = {
   pathArg: "path",
   description:
-    "Replace the first occurrence of old_str with new_str in file. If old_str is empty, creates/overwrites file with new_str.",
+    "替换文件中第一个匹配的文本。old_str 为空时新建或覆盖文件，启用目录创建时会同时补齐缺少的父目录。",
   parameters: {
     type: "object",
     properties: {
@@ -47,6 +49,11 @@ function prepareEdit(
         },
       };
     }
+    const parent = path.dirname(fullPath);
+    const parentInfo = fs.lstatSync(parent, { throwIfNoEntry: false });
+    if (parentInfo && !parentInfo.isDirectory()) {
+      return { success: false, error: { code: "NOT_DIRECTORY", message: `父路径不是目录：${parent}` } };
+    }
     return {
       success: true,
       plan: {
@@ -54,6 +61,7 @@ function prepareEdit(
         action: "create",
         originalContent: null,
         newContent: newStr,
+        missingParent: parentInfo ? undefined : parent,
       },
     };
   }
@@ -96,9 +104,18 @@ function prepareEdit(
 }
 
 function applyEdit(plan: EditPlan): ToolResult {
+  if (plan.action === "delete") {
+    return { success: false, error: { code: "INVALID_ARGUMENTS", message: "编辑工具不能执行删除计划" } };
+  }
   const reason = pathRestriction(plan.path, true);
   if (reason) return { success: false, error: { code: "PERMISSION_DENIED", message: reason } };
   if (plan.action === "create") {
+    if (plan.missingParent) {
+      const result = createDirectory(plan.missingParent);
+      if (!result.success) return result;
+      const restriction = pathRestriction(plan.path, true);
+      if (restriction) return { success: false, error: { code: "PERMISSION_DENIED", message: restriction } };
+    }
     try {
       fs.writeFileSync(plan.path, plan.newContent, {
         encoding: "utf-8",

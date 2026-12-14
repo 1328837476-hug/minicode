@@ -1,8 +1,9 @@
 import { pathRestriction } from "./workspace.js";
+import { checks, formatCommand } from "../tools/checks.js";
 
 type PermissionDecision =
   | { action: "allow" }
-  | { action: "ask"; message: string }
+  | { action: "ask"; message: string; script?: string }
   | { action: "deny"; reason: string };
 
 export function checkPermission(
@@ -11,26 +12,33 @@ export function checkPermission(
   fullPath?: string,
 ): PermissionDecision {
   if (name === "run_check") {
-    if (args.check === "tsc") {
-      return { action: "allow" };
-    }
-    if (args.check !== "run_hello") {
-      return { action: "deny", reason: "未授权的检查命令" };
-    }
+    const command = checks.get(args.check);
+    if (!command) return { action: "deny", reason: "未授权的检查命令" };
+    if (!command.script) return { action: "allow" };
+    const reason = pathRestriction(command.script, false);
+    if (reason) return { action: "deny", reason };
+    return {
+      action: "ask",
+      script: command.script,
+      message: `是否允许运行 ${formatCommand(command.args)}？脚本拥有当前用户的系统权限。`,
+    };
   }
 
   if (!fullPath) return { action: "deny", reason: "该工具尚未配置权限" };
-  const reason = pathRestriction(fullPath, name === "edit_file");
+  const writing = name === "edit_file" || name === "delete_file" || name === "create_directory";
+  const reason = pathRestriction(fullPath, writing);
   if (reason) return { action: "deny", reason };
 
   switch (name) {
-    case "run_check":
-      return { action: "ask", message: "是否允许运行 hello.ts？脚本拥有当前用户的系统权限。" };
     case "read_file":
     case "list_files":
       return { action: "allow" };
     case "edit_file":
       return { action: "ask", message: "是否应用以上修改？" };
+    case "create_directory":
+      return { action: "ask", message: `是否创建目录 ${JSON.stringify(fullPath)} 并补齐缺少的父目录？` };
+    case "delete_file":
+      return { action: "ask", message: "是否永久删除上述文件？此操作不会移入回收站。" };
     default:
       return { action: "deny", reason: "该工具尚未配置权限" };
   }

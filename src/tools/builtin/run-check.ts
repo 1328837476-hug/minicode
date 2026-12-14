@@ -1,28 +1,22 @@
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { WORKSPACE_ROOT } from "../../security/workspace.js";
+import { checks, formatCommand } from "../checks.js";
 import type { ToolDef, ToolResult } from "../types.js";
 
 export const runCheckTool: ToolDef = {
-  description:
-    "Run a whitelisted verification check after editing code. Allowed: tsc (typecheck), run_hello (execute hello.ts).",
+  description: "运行项目配置中登记的检查，返回退出码和输出。",
   parameters: {
     type: "object",
     properties: {
       check: {
         type: "string",
-        description: "Which check to run. One of: tsc, run_hello",
+        enum: [...checks.keys()],
+        description: Array.from(checks, ([name, check]) => `${name}（${check.description}）`).join("、"),
       },
     },
     required: ["check"],
   },
   fn: (args) => runCheck(args.check),
-};
-
-const localRequire = createRequire(import.meta.url);
-const CHECK_COMMANDS: Record<string, string[]> = {
-  tsc: [localRequire.resolve("typescript/bin/tsc"), "--noEmit"],
-  run_hello: ["--import", "tsx", "hello.ts"],
 };
 
 const CHECK_TIMEOUT_MS = 30_000;
@@ -34,18 +28,19 @@ function truncateOutput(text: string): string {
 }
 
 function runCheck(check: string): ToolResult {
-  if (!Object.hasOwn(CHECK_COMMANDS, check)) {
+  const command = checks.get(check);
+  if (!command) {
     return {
       success: false,
       error: {
         code: "UNKNOWN_CHECK",
         message: `未知检查：${check}`,
-        details: { allowed: Object.keys(CHECK_COMMANDS) },
+        details: { allowed: [...checks.keys()] },
       },
     };
   }
 
-  const args = CHECK_COMMANDS[check];
+  const { args } = command;
   const env: NodeJS.ProcessEnv = {};
   for (const key of ["PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR", "LANG"]) {
     if (process.env[key]) env[key] = process.env[key];
@@ -62,7 +57,7 @@ function runCheck(check: string): ToolResult {
 
   const details = {
     check,
-    command: `node ${args.join(" ")}`,
+    command: formatCommand(args),
     exit_code: result.status,
     stdout: truncateOutput(result.stdout ?? ""),
     stderr: truncateOutput(result.stderr ?? ""),
