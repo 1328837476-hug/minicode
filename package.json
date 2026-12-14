@@ -5,7 +5,9 @@
   "description": "TS translation of coding_agent_from_scratch.py (incomplete, intentional)",
   "type": "module",
   "scripts": {
-    "start": "tsx coding_agent_from_scratch.ts"
+    "start": "tsx src/main.ts",
+    "demo": "tsx src/demo.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

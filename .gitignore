@@ -1,0 +1,14 @@
+# 密钥与本地环境（保留 .env.example 作模板）
+.env
+.env.local
+.env.*.local
+
+# 依赖与构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 日志与系统文件
+*.log
+.DS_Store
+Thumbs.db
