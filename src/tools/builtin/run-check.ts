@@ -1,7 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { WORKSPACE_ROOT } from "../../security/workspace.js";
 import { checks, formatCommand } from "../checks.js";
-import type { ToolDef, ToolResult } from "../types.js";
+import { cancelled, toolFailure } from "../errors.js";
+import type { ToolContext, ToolDef, ToolResult } from "../types.js";
 
 export const runCheckTool: ToolDef = {
   description: "运行项目配置中登记的检查，返回退出码和输出。",
@@ -16,75 +18,80 @@ export const runCheckTool: ToolDef = {
     },
     required: ["check"],
   },
-  fn: (args) => runCheck(args.check),
+  fn: (args, ctx) => runCheck(args.check, ctx),
 };
 
-const CHECK_TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 8_000;
 
-function truncateOutput(text: string): string {
-  if (text.length <= OUTPUT_LIMIT) return text;
-  return text.slice(text.length - OUTPUT_LIMIT);
+function checkTimeoutMs(): number {
+  const timeout = Number(process.env.MINICODE_CHECK_TIMEOUT_MS);
+  return Number.isSafeInteger(timeout) && timeout > 0 && timeout <= 2_147_483_647 ? timeout : 30_000;
 }
 
-function runCheck(check: string): ToolResult {
+function appendLimited(current: string, chunk: string): string {
+  const next = current + chunk;
+  if (next.length <= OUTPUT_LIMIT) return next;
+  return next.slice(-OUTPUT_LIMIT).replace(/^[\uDC00-\uDFFF]/, "");
+}
+
+async function runCheck(check: string, { signal }: ToolContext = {}): Promise<ToolResult> {
   const command = checks.get(check);
   if (!command) {
-    return {
-      success: false,
-      error: {
-        code: "UNKNOWN_CHECK",
-        message: `未知检查：${check}`,
-        details: { allowed: [...checks.keys()] },
-      },
-    };
+    return toolFailure("UNKNOWN_CHECK", `未知检查：${check}`, { allowed: [...checks.keys()] });
   }
+  if (signal?.aborted) return cancelled();
 
   const { args } = command;
   const env: NodeJS.ProcessEnv = {};
   for (const key of ["PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR", "LANG"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  const result = spawnSync(process.execPath, args, {
+
+  const child = spawn(process.execPath, args, {
     env,
-    timeout: CHECK_TIMEOUT_MS,
-    killSignal: "SIGKILL",
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
-    encoding: "utf-8",
     cwd: WORKSPACE_ROOT,
   });
+  let stdout = "";
+  let stderr = "";
+  const onStdout = (chunk: string) => { stdout = appendLimited(stdout, chunk); };
+  const onStderr = (chunk: string) => { stderr = appendLimited(stderr, chunk); };
+  const details = () => ({ check, command: formatCommand(args), exit_code: child.exitCode, stdout, stderr });
 
-  const details = {
-    check,
-    command: formatCommand(args),
-    exit_code: result.status,
-    stdout: truncateOutput(result.stdout ?? ""),
-    stderr: truncateOutput(result.stderr ?? ""),
-  };
-
-  if (result.error) {
-    const timedOut = (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT";
-    return {
-      success: false,
-      error: {
-        code: timedOut ? "TIMEOUT" : "COMMAND_EXECUTION_ERROR",
-        message: timedOut ? `检查 ${check} 超过 ${CHECK_TIMEOUT_MS / 1000} 秒` : result.error.message,
-        details,
-      },
-    };
+  let stopReason: "TIMEOUT" | "CANCELLED" | undefined;
+  function stop(reason: "TIMEOUT" | "CANCELLED") {
+    if (stopReason) return;
+    stopReason = reason;
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    child.stdout.destroy();
+    child.stderr.destroy();
   }
 
-  if (result.status !== 0) {
-    return {
-      success: false,
-      error: {
-        code: "CHECK_FAILED",
-        message: `检查 ${check} 未通过`,
-        details,
-      },
-    };
+  const onAbort = () => stop("CANCELLED");
+  const timeoutMs = checkTimeoutMs();
+  const timer = setTimeout(() => stop("TIMEOUT"), timeoutMs);
+  try {
+    const closed = once(child, "close");
+    child.stdout.setEncoding("utf8").on("data", onStdout);
+    child.stderr.setEncoding("utf8").on("data", onStderr);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    await closed;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return toolFailure("COMMAND_EXECUTION_ERROR", message, details());
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+    child.stdout.off("data", onStdout);
+    child.stderr.off("data", onStderr);
   }
 
-  return { success: true, data: details };
+  if (stopReason === "CANCELLED") return cancelled(details());
+  if (stopReason === "TIMEOUT") {
+    return toolFailure("TIMEOUT", `检查 ${check} 超过 ${timeoutMs / 1000} 秒`, details());
+  }
+  if (child.exitCode !== 0) return toolFailure("CHECK_FAILED", `检查 ${check} 未通过`, details());
+  return { success: true, data: details() };
 }

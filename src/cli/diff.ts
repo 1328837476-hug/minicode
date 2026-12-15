@@ -9,8 +9,11 @@ const previewLimit = 15;
 const contextLines = 3;
 const labels = { create: "新建文件", edit: "替换文本", overwrite: "覆盖整个文件", delete: "永久删除文件" };
 type Block = { sign: "+" | "-" | " "; start: number; lines: string[] };
+type DiffPreview = Pick<EditPlan, "action" | "path" | "originalContent" | "newContent"> & {
+  missingParent?: string;
+};
 
-function buildDiff(plan: EditPlan) {
+function buildDiff(plan: DiffPreview) {
   const before = plan.originalContent ? plan.originalContent.split(/(?<=\n)/) : [];
   const after = plan.newContent ? plan.newContent.split(/(?<=\n)/) : [];
   const changes = before.length && after.length
@@ -52,7 +55,7 @@ function clipLine(text: string, width: number): string {
   return text;
 }
 
-export function previewDiff(plan: EditPlan): (() => void) | undefined {
+export function previewDiff(plan: DiffPreview): (() => void) | undefined {
   const filename = path.relative(WORKSPACE_ROOT, plan.path).split(path.sep).join("/");
   const target = terminalText(JSON.stringify(filename));
   const { blocks, fallback } = buildDiff(plan);

@@ -1,28 +1,29 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathRestriction } from "../../security/workspace.js";
+import { toolFailure } from "../errors.js";
+import { matchesSnapshot, readTextSnapshot } from "../file-snapshot.js";
 import { createDirectory } from "./create-directory.js";
 import type { EditPlan, PrepareEditResult, ToolDef, ToolResult } from "../types.js";
 
 export const editFileTool: ToolDef = {
   pathArg: "path",
   description:
-    "替换文件中第一个匹配的文本。old_str 为空时新建或覆盖文件，启用目录创建时会同时补齐缺少的父目录。",
+    "替换 UTF-8 文本文件中第一个匹配的文本。old_str 为空时新建或覆盖文件，启用目录创建时会同时补齐缺少的父目录。",
   parameters: {
     type: "object",
     properties: {
       path: {
         type: "string",
-        description: "Path to the file to edit (absolute or relative to cwd).",
+        description: "文件的绝对路径或工作区相对路径。",
       },
       old_str: {
         type: "string",
-        description:
-          "Exact text to replace (first occurrence only). Empty string means create/overwrite the whole file with new_str.",
+        description: "精确匹配的原文，只替换第一处。空字符串表示新建或整份覆盖。",
       },
       new_str: {
         type: "string",
-        description: "Replacement text, or full file contents when old_str is empty.",
+        description: "替换文本。old_str 为空时传入完整文件内容。",
       },
     },
     required: ["path", "old_str", "new_str"],
@@ -36,23 +37,13 @@ function prepareEdit(
   oldStr: string,
   newStr: string,
 ): PrepareEditResult {
-  if (oldStr === "") {
-    if (fs.existsSync(fullPath)) {
-      const originalContent = fs.readFileSync(fullPath, "utf-8");
-      return {
-        success: true,
-        plan: {
-          path: fullPath,
-          action: "overwrite",
-          originalContent,
-          newContent: newStr,
-        },
-      };
-    }
+  const result = readTextSnapshot(fullPath);
+  if (!result.success) {
+    if (oldStr !== "" || result.error.code !== "FILE_NOT_FOUND") return result;
     const parent = path.dirname(fullPath);
     const parentInfo = fs.lstatSync(parent, { throwIfNoEntry: false });
     if (parentInfo && !parentInfo.isDirectory()) {
-      return { success: false, error: { code: "NOT_DIRECTORY", message: `父路径不是目录：${parent}` } };
+      return toolFailure("NOT_DIRECTORY", `父路径不是目录：${parent}`);
     }
     return {
       success: true,
@@ -66,28 +57,15 @@ function prepareEdit(
     };
   }
 
-  if (!fs.existsSync(fullPath)) {
-    return {
-      success: false,
-      error: {
-        code: "FILE_NOT_FOUND",
-        message: `文件不存在：${fullPath}`,
-        details: { path: fullPath },
-      },
-    };
+  const { snapshot } = result;
+  if (oldStr === "") {
+    return { success: true, plan: { path: fullPath, action: "overwrite", ...snapshot, newContent: newStr } };
   }
 
-  const original = fs.readFileSync(fullPath, "utf-8");
+  const original = snapshot.originalContent;
   const start = original.indexOf(oldStr);
   if (start === -1) {
-    return {
-      success: false,
-      error: {
-        code: "TEXT_NOT_FOUND",
-        message: "未找到待替换的文本，请重新读取文件并核对原文。",
-        details: { path: fullPath },
-      },
-    };
+    return toolFailure("TEXT_NOT_FOUND", "未找到待替换的文本，请重新读取文件并核对原文。", { path: fullPath });
   }
 
   return {
@@ -95,9 +73,7 @@ function prepareEdit(
     plan: {
       path: fullPath,
       action: "edit",
-      start,
-      length: oldStr.length,
-      originalContent: original,
+      ...snapshot,
       newContent: original.slice(0, start) + newStr + original.slice(start + oldStr.length),
     },
   };
@@ -105,16 +81,16 @@ function prepareEdit(
 
 function applyEdit(plan: EditPlan): ToolResult {
   if (plan.action === "delete") {
-    return { success: false, error: { code: "INVALID_ARGUMENTS", message: "编辑工具不能执行删除计划" } };
+    return toolFailure("INVALID_ARGUMENTS", "编辑工具不能执行删除计划");
   }
   const reason = pathRestriction(plan.path, true);
-  if (reason) return { success: false, error: { code: "PERMISSION_DENIED", message: reason } };
+  if (reason) return toolFailure("PERMISSION_DENIED", reason);
   if (plan.action === "create") {
     if (plan.missingParent) {
       const result = createDirectory(plan.missingParent);
       if (!result.success) return result;
       const restriction = pathRestriction(plan.path, true);
-      if (restriction) return { success: false, error: { code: "PERMISSION_DENIED", message: restriction } };
+      if (restriction) return toolFailure("PERMISSION_DENIED", restriction);
     }
     try {
       fs.writeFileSync(plan.path, plan.newContent, {
@@ -124,14 +100,7 @@ function applyEdit(plan: EditPlan): ToolResult {
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       if (err.code === "EEXIST") {
-        return {
-          success: false,
-          error: {
-            code: "FILE_EXISTS",
-            message: "目标文件已存在，无法按创建写入",
-            details: { path: plan.path },
-          },
-        };
+        return toolFailure("FILE_EXISTS", "目标文件已存在，无法按创建写入", { path: plan.path });
       }
       throw error;
     }
@@ -143,16 +112,8 @@ function applyEdit(plan: EditPlan): ToolResult {
 
   const descriptor = fs.openSync(plan.path, "r+");
   try {
-    const current = fs.readFileSync(descriptor);
-    if (!current.equals(Buffer.from(plan.originalContent))) {
-      return {
-        success: false,
-        error: {
-          code: "FILE_CHANGED",
-          message: "文件内容已变化或不是有效的 UTF-8，已取消写入",
-          details: { path: plan.path },
-        },
-      };
+    if (!matchesSnapshot(descriptor, plan)) {
+      return toolFailure("FILE_CHANGED", "目标文件已变化，已取消写入", { path: plan.path });
     }
     const content = Buffer.from(plan.newContent);
     let offset = 0;

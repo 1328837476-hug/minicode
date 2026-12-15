@@ -1,5 +1,6 @@
 import { stderr, stdout } from "node:process";
 import type OpenAI from "openai";
+import { assistantText } from "../llm/response.js";
 import { collapseReplyEchoes } from "./reply.js";
 
 const configured = process.env.MINICODE_LOG_LEVEL?.trim().toLowerCase();
@@ -52,14 +53,15 @@ export const logger = {
     stdout.write(`\n${paint(93, "Assistant")}: ${terminalText(collapseReplyEchoes(text))}\n\n`);
   },
 
-  model(response: OpenAI.Chat.ChatCompletion, elapsedMs: number) {
+  model(response: OpenAI.Chat.ChatCompletion, elapsedMs: number, streamed = false) {
     if (responseLog === "full") {
       const json = terminalText(JSON.stringify(response, null, 2));
-      stdout.write(`\n========  LLM输出  ========\n${json}\n========  LLM输出结束  ========\n\n`);
+      const title = streamed ? "LLM输出（流式组装）" : "LLM输出";
+      stdout.write(`\n========  ${title}  ========\n${json}\n========  LLM输出结束  ========\n\n`);
     } else if (responseLog === "1") {
       const message = response.choices[0]?.message;
       const calls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
-      const parts = ["LLM输出结束", `正文 ${(message?.content || message?.refusal || "").length} 字符`];
+      const parts = ["LLM输出结束", `正文 ${message ? assistantText(message).length : 0} 字符`];
       for (const call of calls.slice(0, 3)) {
         const tool = call?.function;
         if (tool) parts.push(`${field(tool.name ?? "未知工具")}（参数 ${tool.arguments?.length ?? 0} 字符）`);

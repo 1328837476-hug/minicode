@@ -14,9 +14,14 @@ import OpenAI from "openai";
 import "dotenv/config";
 import { logger } from "./logger.js";
 
+const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+if (!apiKey) throw new Error("请在启动目录的 .env 或环境变量中设置 DEEPSEEK_API_KEY。");
+
 const deepseekClient = new OpenAI({
   baseURL: "https://api.deepseek.com",
-  apiKey: process.env.DEEPSEEK_API_KEY,
+  apiKey,
+  organization: null,
+  project: null,
 });
 const MAX_STEPS = 20;
 const WORKSPACE_ROOT = fs.realpathSync.native(process.cwd());

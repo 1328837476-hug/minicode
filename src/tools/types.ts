@@ -1,20 +1,25 @@
 type JsonDict = Record<string, unknown>;
 
-type ToolFailure = {
+export type ToolFailure = {
   success: false;
   error: { code: string; message: string; details?: JsonDict };
 };
 
 export type ToolResult = { success: true; data: JsonDict } | ToolFailure;
 
+export type FileSnapshot = {
+  originalContent: string;
+  device: bigint;
+  inode: bigint;
+  changed: bigint;
+};
+
 export type EditPlan = {
   path: string;
   newContent: string;
 } & (
   | { action: "create"; originalContent: null; missingParent?: string }
-  | { action: "overwrite"; originalContent: string }
-  | { action: "edit"; originalContent: string; start: number; length: number }
-  | { action: "delete"; originalContent: string; device: bigint; inode: bigint; changed: bigint }
+  | ({ action: "edit" | "overwrite" | "delete" } & FileSnapshot)
 );
 
 export type PrepareEditResult = { success: true; plan: EditPlan } | ToolFailure;
@@ -27,13 +32,17 @@ export type ToolParameters = {
   >;
   required: string[];
 };
+export type ToolContext = { signal?: AbortSignal };
 
 export type ToolDef = {
   pathArg?: "filename" | "path";
   description: string;
   parameters: ToolParameters;
 } & (
-  | { fn: (args: Record<string, string>) => ToolResult }
+  | { fn: (
+    args: Record<string, string>,
+    ctx?: ToolContext,
+  ) => ToolResult | Promise<ToolResult> }
   | {
       prepare: (args: Record<string, string>) => PrepareEditResult;
       apply: (plan: EditPlan) => ToolResult;

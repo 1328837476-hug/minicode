@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
-import { isUtf8 } from "node:buffer";
 import { pathRestriction } from "../../security/workspace.js";
+import { toolFailure } from "../errors.js";
+import { matchesSnapshot, readTextSnapshot } from "../file-snapshot.js";
 import type { ToolDef } from "../types.js";
 
 export const deleteFileTool: ToolDef = {
@@ -12,34 +13,21 @@ export const deleteFileTool: ToolDef = {
     required: ["path"],
   },
   prepare({ path }) {
-    const reason = pathRestriction(path, true);
-    if (reason) return { success: false, error: { code: "PERMISSION_DENIED", message: reason } };
-    const info = fs.lstatSync(path, { bigint: true });
-    if (!info.isFile()) {
-      return { success: false, error: { code: "IS_DIRECTORY", message: "只能删除单个普通文件" } };
-    }
-    const bytes = fs.readFileSync(path);
-    if (bytes.includes(0) || !isUtf8(bytes)) {
-      return { success: false, error: { code: "UNSUPPORTED_FILE", message: "只能预览和删除 UTF-8 文本文件" } };
-    }
+    const result = readTextSnapshot(path);
+    if (!result.success) return result;
     return {
       success: true,
-      plan: {
-        action: "delete", path, originalContent: bytes.toString("utf8"), newContent: "",
-        device: info.dev, inode: info.ino, changed: info.ctimeNs,
-      },
+      plan: { action: "delete", path, ...result.snapshot, newContent: "" },
     };
   },
   apply(plan) {
     if (plan.action !== "delete") {
-      return { success: false, error: { code: "INVALID_ARGUMENTS", message: "缺少删除计划" } };
+      return toolFailure("INVALID_ARGUMENTS", "缺少删除计划");
     }
     const reason = pathRestriction(plan.path, true);
-    if (reason) return { success: false, error: { code: "PERMISSION_DENIED", message: reason } };
-    const current = fs.lstatSync(plan.path, { bigint: true, throwIfNoEntry: false });
-    if (!current?.isFile() || current.dev !== plan.device || current.ino !== plan.inode ||
-        current.ctimeNs !== plan.changed || !fs.readFileSync(plan.path).equals(Buffer.from(plan.originalContent))) {
-      return { success: false, error: { code: "FILE_CHANGED", message: "目标文件已变化，已取消删除" } };
+    if (reason) return toolFailure("PERMISSION_DENIED", reason);
+    if (!matchesSnapshot(plan.path, plan)) {
+      return toolFailure("FILE_CHANGED", "目标文件已变化，已取消删除");
     }
     fs.unlinkSync(plan.path);
     return { success: true, data: { path: plan.path, action: "delete" } };

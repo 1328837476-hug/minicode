@@ -32,6 +32,8 @@ export function checkPermission(
   switch (name) {
     case "read_file":
     case "list_files":
+    case "glob":
+    case "grep":
       return { action: "allow" };
     case "edit_file":
       return { action: "ask", message: "是否应用以上修改？" };

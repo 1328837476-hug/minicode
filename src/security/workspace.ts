@@ -23,6 +23,11 @@ export function isSensitivePath(fullPath: string): boolean {
 }
 
 export function pathRestriction(fullPath: string, writing: boolean): string | undefined {
+  const result = inspectPath(fullPath, writing);
+  return typeof result === "string" ? result : undefined;
+}
+
+export function inspectPath(fullPath: string, writing: boolean): fs.Stats | string | undefined {
   if (!isInsideWorkspace(fullPath)) return "禁止访问工作目录之外的文件";
   const relative = path.relative(WORKSPACE_ROOT, fullPath);
   if (!relative) return;
@@ -38,8 +43,10 @@ export function pathRestriction(fullPath: string, writing: boolean): string | un
       return "禁止访问特殊文件或多重硬链接文件";
     }
     const actual = fs.realpathSync.native(current);
-    if (path.relative(current, actual) !== "" || !isInsideWorkspace(actual) || isSensitivePath(actual)) {
+    if (actual !== current &&
+        (path.relative(current, actual) !== "" || !isInsideWorkspace(actual) || isSensitivePath(actual))) {
       return "目标实际路径未通过工作区检查";
     }
+    if (current === fullPath) return info;
   }
 }

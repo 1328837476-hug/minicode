@@ -13,18 +13,20 @@ export async function requestPermission(
   message: string,
   isEdit: boolean,
   expand?: () => void,
+  signal?: AbortSignal,
 ): Promise<Exclude<Choice, "details">> {
   const options: Choice[] = isEdit ? ["once", "deny", "turn"] : ["once", "deny"];
   if (expand) {
-    const choice = await selectChoice(message, [...options, "details"]);
+    const choice = await selectChoice(message, [...options, "details"], signal);
     if (choice !== "details") return choice;
     expand();
   }
-  const choice = await selectChoice(message, options);
+  const choice = await selectChoice(message, options, signal);
   return choice === "details" ? "deny" : choice;
 }
 
-async function selectChoice(message: string, options: Choice[]): Promise<Choice> {
+async function selectChoice(message: string, options: Choice[], signal?: AbortSignal): Promise<Choice> {
+  signal?.throwIfAborted();
   if (!input.isTTY || !output.isTTY || input.readableEnded || input.destroyed) return "deny";
   let selected = options.indexOf("deny");
   logger.permission(message, options.map(option => labels[option]), selected);
@@ -32,8 +34,14 @@ async function selectChoice(message: string, options: Choice[]): Promise<Choice>
   const wasRaw = input.isRaw;
   const wasPaused = input.isPaused();
   let finish: (choice: Choice) => void;
-  const choice = new Promise<Choice>((resolve) => { finish = resolve; });
+  let fail: (error: Error) => void;
+  const choice = new Promise<Choice>((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
   const cancel = () => finish("deny");
+  const abort = () =>
+    fail(Object.assign(new Error("本轮已取消"), { name: "AbortError" }));
   const onData = (chunk: Buffer | string) => {
     const key = chunk.toString();
     if (key === "\x1b[A" || key === "\x1b[B" || key === "\x1bOA" || key === "\x1bOB") {
@@ -48,13 +56,16 @@ async function selectChoice(message: string, options: Choice[]): Promise<Choice>
       finish("turn");
     } else if (options.includes("details") && (key === "d" || key === "D")) {
       finish("details");
-    } else if (key === "n" || key === "N" || key === "\x1b" || key === "\x03" || key === "\x04") {
+    } else if (key === "n" || key === "N" || key === "\x1b" || key === "\x04") {
       cancel();
+    } else if (key === "\x03") {
+      abort();
     }
   };
 
   try {
     input.setRawMode(true);
+    signal?.addEventListener("abort", abort, { once: true });
     input.on("data", onData);
     input.once("end", cancel);
     input.once("close", cancel);
@@ -64,6 +75,7 @@ async function selectChoice(message: string, options: Choice[]): Promise<Choice>
     if (result !== options[selected]) logger.selection(options.indexOf(result), options.length);
     return result;
   } finally {
+    signal?.removeEventListener("abort", abort);
     input.off("data", onData);
     input.off("end", cancel);
     input.off("close", cancel);

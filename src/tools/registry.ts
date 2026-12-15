@@ -1,6 +1,8 @@
 import { createDirectoryTool } from "./builtin/create-directory.js";
 import { deleteFileTool } from "./builtin/delete-file.js";
 import { editFileTool } from "./builtin/edit-file.js";
+import { globTool } from "./builtin/glob.js";
+import { grepTool } from "./builtin/grep.js";
 import { listFilesTool } from "./builtin/list-files.js";
 import { readFileTool } from "./builtin/read-file.js";
 import { runCheckTool } from "./builtin/run-check.js";
@@ -14,6 +16,8 @@ export const TOOL_REGISTRY: Record<string, ToolDef> = {
   edit_file: editFileTool,
   delete_file: deleteFileTool,
   run_check: runCheckTool,
+  glob: globTool,
+  grep: grepTool,
 };
 
 export function unregisterTool(name: string): boolean {
