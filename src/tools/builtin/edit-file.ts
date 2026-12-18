@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { pathRestriction } from "../../security/workspace.js";
+import type { Workspace } from "../../security/workspace.js";
 import { toolFailure } from "../errors.js";
 import { matchesSnapshot, readTextSnapshot } from "../file-snapshot.js";
 import { createDirectory } from "./create-directory.js";
@@ -28,7 +28,7 @@ export const editFileTool: ToolDef = {
     },
     required: ["path", "old_str", "new_str"],
   },
-  prepare: (args) => prepareEdit(args.path, args.old_str, args.new_str),
+  prepare: (args, workspace) => prepareEdit(args.path, args.old_str, args.new_str, workspace),
   apply: applyEdit,
 };
 
@@ -36,8 +36,9 @@ function prepareEdit(
   fullPath: string,
   oldStr: string,
   newStr: string,
+  workspace: Workspace,
 ): PrepareEditResult {
-  const result = readTextSnapshot(fullPath);
+  const result = readTextSnapshot(fullPath, workspace);
   if (!result.success) {
     if (oldStr !== "" || result.error.code !== "FILE_NOT_FOUND") return result;
     const parent = path.dirname(fullPath);
@@ -79,17 +80,17 @@ function prepareEdit(
   };
 }
 
-function applyEdit(plan: EditPlan): ToolResult {
+function applyEdit(plan: EditPlan, workspace: Workspace): ToolResult {
   if (plan.action === "delete") {
     return toolFailure("INVALID_ARGUMENTS", "编辑工具不能执行删除计划");
   }
-  const reason = pathRestriction(plan.path, true);
+  const reason = workspace.restriction(plan.path, true);
   if (reason) return toolFailure("PERMISSION_DENIED", reason);
   if (plan.action === "create") {
     if (plan.missingParent) {
-      const result = createDirectory(plan.missingParent);
+      const result = createDirectory(plan.missingParent, workspace);
       if (!result.success) return result;
-      const restriction = pathRestriction(plan.path, true);
+      const restriction = workspace.restriction(plan.path, true);
       if (restriction) return toolFailure("PERMISSION_DENIED", restriction);
     }
     try {

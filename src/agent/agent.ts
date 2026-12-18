@@ -7,6 +7,7 @@ import { assistantText } from "../llm/response.js";
 import type { ChatMessage } from "../llm/types.js";
 import { createTurnApproval } from "../tools/approval.js";
 import { cancelled, toolFailure } from "../tools/errors.js";
+import { createToolCatalog, type ToolCatalog } from "../tools/catalog.js";
 import { executeToolCall } from "../tools/executor.js";
 import type { ToolFailure } from "../tools/types.js";
 
@@ -14,14 +15,20 @@ export async function runAgentTurn(
   conversation: ChatMessage[],
   prompt?: typeof requestPermission,
   signal?: AbortSignal,
+  catalog: ToolCatalog = createToolCatalog(),
 ): Promise<void> {
   const confirm = createTurnApproval(prompt, signal);
 
   for (let step = 1; step <= MAX_STEPS; step++) {
+    const snapshot = catalog.snapshot();
     let message;
     try {
       signal?.throwIfAborted();
-      message = await requestWithDisplay(executeLlmCall, conversation, signal);
+      message = await requestWithDisplay(
+        (history, options) => executeLlmCall(history, { ...options, tools: snapshot.specs }),
+        conversation,
+        signal,
+      );
       signal?.throwIfAborted();
     } catch (error) {
       if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
@@ -44,13 +51,17 @@ export async function runAgentTurn(
 
     for (const call of calls) {
       const { name, arguments: rawArgs } = call.function;
-      const result = skipped ?? await executeToolCall(name, rawArgs, step, confirm, signal);
+      const result = skipped ?? await executeToolCall(name, rawArgs, step, confirm, signal, snapshot);
       if (!skipped) {
-        if (result.success) logger.toolSuccess(result.data);
-        else if (result.error.code === "CANCELLED") skipped = cancelled();
+        const mcpLogged = result.success
+          ? result.data.source === "mcp"
+          : result.error.details?.source === "mcp";
+        if (result.success) {
+          if (!mcpLogged) logger.toolSuccess(result.data);
+        } else if (result.error.code === "CANCELLED") skipped = cancelled();
         else if (result.error.code === "USER_DENIED") {
           skipped = toolFailure("USER_DENIED", "用户已拒绝先前操作，本步其余工具未执行");
-        } else logger.toolError(name, result.error.code, result.error.message);
+        } else if (!mcpLogged) logger.toolError(name, result.error.code, result.error.message);
       }
 
       conversation.push({

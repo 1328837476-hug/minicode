@@ -1,7 +1,6 @@
 import * as path from "node:path";
 import { stdout } from "node:process";
 import { diffArrays } from "diff";
-import { WORKSPACE_ROOT } from "../security/workspace.js";
 import type { EditPlan } from "../tools/types.js";
 import { paint, terminalText } from "./logger.js";
 
@@ -55,8 +54,8 @@ function clipLine(text: string, width: number): string {
   return text;
 }
 
-export function previewDiff(plan: DiffPreview): (() => void) | undefined {
-  const filename = path.relative(WORKSPACE_ROOT, plan.path).split(path.sep).join("/");
+export function previewDiff(plan: DiffPreview, root = process.cwd()): (() => void) | undefined {
+  const filename = path.relative(root, plan.path).split(path.sep).join("/");
   const target = terminalText(JSON.stringify(filename));
   const { blocks, fallback } = buildDiff(plan);
   const counts = { "+": 0, "-": 0, " ": 0 };
@@ -68,7 +67,7 @@ export function previewDiff(plan: DiffPreview): (() => void) | undefined {
   function render(full: boolean): boolean {
     const rows = [heading];
     if (plan.action === "create" && plan.missingParent) {
-      const parent = path.relative(WORKSPACE_ROOT, plan.missingParent).split(path.sep).join("/");
+      const parent = path.relative(root, plan.missingParent).split(path.sep).join("/");
       rows.push(`│ 同时补建目录 ${terminalText(JSON.stringify(parent))}`);
     }
     if (fallback) rows.push("│ 改动较大，按整份替换统计");

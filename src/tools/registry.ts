@@ -5,25 +5,23 @@ import { globTool } from "./builtin/glob.js";
 import { grepTool } from "./builtin/grep.js";
 import { listFilesTool } from "./builtin/list-files.js";
 import { readFileTool } from "./builtin/read-file.js";
-import { runCheckTool } from "./builtin/run-check.js";
-import { checks, disabledTools } from "./checks.js";
+import { createRunCheckTool } from "./builtin/run-check.js";
+import type { Project } from "./project-config.js";
 import type { ToolDef } from "./types.js";
 
-export const TOOL_REGISTRY: Record<string, ToolDef> = {
-  read_file: readFileTool,
-  list_files: listFilesTool,
-  create_directory: createDirectoryTool,
-  edit_file: editFileTool,
-  delete_file: deleteFileTool,
-  run_check: runCheckTool,
-  glob: globTool,
-  grep: grepTool,
-};
-
-export function unregisterTool(name: string): boolean {
-  if (!Object.hasOwn(TOOL_REGISTRY, name)) return false;
-  return delete TOOL_REGISTRY[name];
+export function createBuiltins({ commands, disabledTools }: Project) {
+  const tools = new Map<string, ToolDef>();
+  function register(name: string, tool: ToolDef) {
+    if (disabledTools.has(name)) return;
+    tools.set(name, { ...tool, parameters: structuredClone(tool.parameters) });
+  }
+  register("read_file", readFileTool);
+  register("list_files", listFilesTool);
+  register("create_directory", createDirectoryTool);
+  register("edit_file", editFileTool);
+  register("delete_file", deleteFileTool);
+  if (commands.size) register("run_check", createRunCheckTool(commands));
+  register("glob", globTool);
+  register("grep", grepTool);
+  return tools;
 }
-
-if (!checks.size) unregisterTool("run_check");
-for (const name of disabledTools) unregisterTool(name);

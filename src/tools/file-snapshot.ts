@@ -1,11 +1,11 @@
 import { isUtf8 } from "node:buffer";
 import * as fs from "node:fs";
-import { pathRestriction } from "../security/workspace.js";
+import type { Workspace } from "../security/workspace.js";
 import { toolFailure } from "./errors.js";
 import type { FileSnapshot, ToolFailure } from "./types.js";
 
-export function readTextSnapshot(path: string): { success: true; snapshot: FileSnapshot } | ToolFailure {
-  const reason = pathRestriction(path, true);
+export function readTextSnapshot(path: string, workspace: Workspace): { success: true; snapshot: FileSnapshot } | ToolFailure {
+  const reason = workspace.restriction(path, true);
   if (reason) return toolFailure("PERMISSION_DENIED", reason);
   const info = fs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (!info) return toolFailure("FILE_NOT_FOUND", `文件不存在：${path}`, { path });

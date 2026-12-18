@@ -95,6 +95,22 @@ export const logger = {
     stdout.write(`  ${paint(96, "●")} [${step}/${maxSteps}] ${field(name)}(${field(target)})${detail}\n`);
   },
 
+  /** 外部工具只打印来源和别名，参数留在确认菜单里。 */
+  mcpStart(step: number, maxSteps: number, server: string, alias: string) {
+    stdout.write(`  ${paint(96, "●")} [${step}/${maxSteps}] ${field(`mcp:${server}`)} ${field(alias)}\n`);
+  },
+
+  mcpOutcome(alias: string, ok: boolean, code: string, data: Record<string, unknown>, elapsedMs: number) {
+    if (ok) {
+      const extra = verbose
+        ? ` · ${Math.round(elapsedMs)} ms · 截断 ${data.truncated === true} · 省略 ${Number(data.omittedBlocks ?? 0)}`
+        : "";
+      stdout.write(`    ${paint(32, "✓")} ${field(alias)}${extra}\n`);
+      return;
+    }
+    stdout.write(`    ${paint(31, "✗")} ${field(alias)} · ${field(code)}\n`);
+  },
+
   toolSuccess(data: Record<string, unknown>) {
     const detail = verbose ? summary(data) : "";
     stdout.write(`    ${paint(32, "✓")} 成功${detail ? ` · ${detail}` : ""}\n`);

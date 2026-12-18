@@ -1,3 +1,5 @@
+import type { Workspace } from "../security/workspace.js";
+
 type JsonDict = Record<string, unknown>;
 
 export type ToolFailure = {
@@ -32,7 +34,7 @@ export type ToolParameters = {
   >;
   required: string[];
 };
-export type ToolContext = { signal?: AbortSignal };
+export type ToolContext = { workspace: Workspace; signal?: AbortSignal };
 
 export type ToolDef = {
   pathArg?: "filename" | "path";
@@ -41,10 +43,10 @@ export type ToolDef = {
 } & (
   | { fn: (
     args: Record<string, string>,
-    ctx?: ToolContext,
+    ctx: ToolContext,
   ) => ToolResult | Promise<ToolResult> }
   | {
-      prepare: (args: Record<string, string>) => PrepareEditResult;
-      apply: (plan: EditPlan) => ToolResult;
+      prepare: (args: Record<string, string>, workspace: Workspace) => PrepareEditResult;
+      apply: (plan: EditPlan, workspace: Workspace) => ToolResult;
     }
 );

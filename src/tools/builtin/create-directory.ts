@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { pathRestriction } from "../../security/workspace.js";
+import type { Workspace } from "../../security/workspace.js";
 import type { ToolDef, ToolResult } from "../types.js";
 
 export const createDirectoryTool: ToolDef = {
@@ -12,7 +12,7 @@ export const createDirectoryTool: ToolDef = {
     },
     required: ["path"],
   },
-  fn: args => createDirectory(args.path),
+  fn: (args, { workspace }) => createDirectory(args.path, workspace),
 };
 
 export function existingDirectory(directory: string): ToolResult | undefined {
@@ -24,8 +24,8 @@ export function existingDirectory(directory: string): ToolResult | undefined {
   return { success: true, data: { action: "directory_exists", path: directory } };
 }
 
-export function createDirectory(directory: string): ToolResult {
-  const reason = pathRestriction(directory, true);
+export function createDirectory(directory: string, workspace: Workspace): ToolResult {
+  const reason = workspace.restriction(directory, true);
   if (reason) return { success: false, error: { code: "PERMISSION_DENIED", message: reason } };
   const existing = existingDirectory(directory);
   if (existing) return existing;

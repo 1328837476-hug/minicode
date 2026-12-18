@@ -1,5 +1,4 @@
 import * as path from "node:path";
-import { WORKSPACE_ROOT } from "../../security/workspace.js";
 import { cancelled, toolFailure } from "../errors.js";
 import { relativeName, walkFiles } from "../search/walk-files.js";
 import type { ToolDef } from "../types.js";
@@ -24,12 +23,12 @@ export const globTool: ToolDef = {
     const files: string[] = [];
     const matches = (filename: string) =>
       path.posix.matchesGlob(relativeName(directory, filename), pattern);
-    for await (const { filename } of walkFiles(directory, matches, ctx?.signal)) {
-      if (ctx?.signal?.aborted) return cancelled();
+    for await (const { filename } of walkFiles(directory, ctx, matches)) {
+      if (ctx.signal?.aborted) return cancelled();
       if (files.length === 100) return { success: true, data: { files, truncated: true } };
-      files.push(relativeName(WORKSPACE_ROOT, filename));
+      files.push(relativeName(ctx.workspace.root, filename));
     }
-    if (ctx?.signal?.aborted) return cancelled();
+    if (ctx.signal?.aborted) return cancelled();
     return { success: true, data: { files, truncated: false } };
   },
 };

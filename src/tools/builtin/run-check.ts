@@ -1,25 +1,27 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { WORKSPACE_ROOT } from "../../security/workspace.js";
-import { checks, formatCommand } from "../checks.js";
+import type { Checks } from "../checks.js";
+import { formatCommand } from "../node-command.js";
 import { cancelled, toolFailure } from "../errors.js";
 import type { ToolContext, ToolDef, ToolResult } from "../types.js";
 
-export const runCheckTool: ToolDef = {
-  description: "运行项目配置中登记的检查，返回退出码和输出。",
-  parameters: {
-    type: "object",
-    properties: {
-      check: {
-        type: "string",
-        enum: [...checks.keys()],
-        description: Array.from(checks, ([name, check]) => `${name}（${check.description}）`).join("、"),
+export function createRunCheckTool(checks: Checks): ToolDef {
+  return {
+    description: "运行项目配置中登记的检查，返回退出码和输出。",
+    parameters: {
+      type: "object",
+      properties: {
+        check: {
+          type: "string",
+          enum: [...checks.keys()],
+          description: Array.from(checks, ([name, check]) => `${name}（${check.description}）`).join("、"),
+        },
       },
+      required: ["check"],
     },
-    required: ["check"],
-  },
-  fn: (args, ctx) => runCheck(args.check, ctx),
-};
+    fn: (args, ctx) => runCheck(checks, args.check, ctx),
+  };
+}
 
 const OUTPUT_LIMIT = 8_000;
 
@@ -34,7 +36,7 @@ function appendLimited(current: string, chunk: string): string {
   return next.slice(-OUTPUT_LIMIT).replace(/^[\uDC00-\uDFFF]/, "");
 }
 
-async function runCheck(check: string, { signal }: ToolContext = {}): Promise<ToolResult> {
+async function runCheck(checks: Checks, check: string, { workspace, signal }: ToolContext): Promise<ToolResult> {
   const command = checks.get(check);
   if (!command) {
     return toolFailure("UNKNOWN_CHECK", `未知检查：${check}`, { allowed: [...checks.keys()] });
@@ -51,7 +53,7 @@ async function runCheck(check: string, { signal }: ToolContext = {}): Promise<To
     env,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
-    cwd: WORKSPACE_ROOT,
+    cwd: workspace.root,
   });
   let stdout = "";
   let stderr = "";

@@ -1,5 +1,11 @@
 import type { ToolFailure } from "./types.js";
 
+export function errorCode(error: unknown): string | number | undefined {
+  if (!error || typeof error !== "object" || !("code" in error)) return;
+  const { code } = error;
+  return typeof code === "string" || typeof code === "number" ? code : undefined;
+}
+
 export function toolFailure(code: string, message: string, details?: Record<string, unknown>): ToolFailure {
   return { success: false, error: details ? { code, message, details } : { code, message } };
 }

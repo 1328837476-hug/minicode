@@ -3,6 +3,12 @@
 .env.local
 .env.*.local
 
+# 保留测试源码，忽略测试目录下的其他本地产物
+/tests/**
+!/tests/**/
+!/tests/**/*.test.ts
+!/tests/mcp/fixtures/server.ts
+
 # 依赖与构建产物
 node_modules/
 dist/

@@ -1,6 +1,6 @@
 import OpenAI from "openai";
-import { TOOL_REGISTRY } from "../tools/registry.js";
 import { STREAM_ENABLED } from "../config.js";
+import { createToolCatalog } from "../tools/catalog.js";
 import { validateResponse } from "./response.js";
 import { collectStream } from "./stream.js";
 import type { ChatMessage, ModelOptions, ModelResult } from "./types.js";
@@ -15,23 +15,13 @@ const deepseekClient = new OpenAI({
   project: null,
 });
 
-function buildOpenAITools() {
-  return Object.entries(TOOL_REGISTRY).map(([name, tool]) => ({
-    type: "function" as const,
-    function: {
-      name,
-      description: tool.description,
-      parameters: tool.parameters,
-    },
-  }));
-}
-
 export async function executeLlmCall(
   history: ChatMessage[],
   options: ModelOptions = {},
 ): Promise<ModelResult> {
   options.signal?.throwIfAborted();
-  const tools = buildOpenAITools();
+  // undefined 才回退到内置清单；显式空数组表示这次不提供工具。
+  const tools = options.tools ?? createToolCatalog().snapshot().specs;
   const request = {
     messages: history,
     model: "deepseek-flash",

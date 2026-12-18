@@ -1,5 +1,5 @@
-import { pathRestriction } from "./workspace.js";
-import { checks, formatCommand } from "../tools/checks.js";
+import { formatCommand } from "../tools/node-command.js";
+import type { Project } from "../tools/project-config.js";
 
 type PermissionDecision =
   | { action: "allow" }
@@ -7,15 +7,16 @@ type PermissionDecision =
   | { action: "deny"; reason: string };
 
 export function checkPermission(
+  { workspace, commands }: Project,
   name: string,
   args: Record<string, string>,
   fullPath?: string,
 ): PermissionDecision {
   if (name === "run_check") {
-    const command = checks.get(args.check);
+    const command = commands.get(args.check);
     if (!command) return { action: "deny", reason: "未授权的检查命令" };
     if (!command.script) return { action: "allow" };
-    const reason = pathRestriction(command.script, false);
+    const reason = workspace.restriction(command.script, false);
     if (reason) return { action: "deny", reason };
     return {
       action: "ask",
@@ -26,7 +27,7 @@ export function checkPermission(
 
   if (!fullPath) return { action: "deny", reason: "该工具尚未配置权限" };
   const writing = name === "edit_file" || name === "delete_file" || name === "create_directory";
-  const reason = pathRestriction(fullPath, writing);
+  const reason = workspace.restriction(fullPath, writing);
   if (reason) return { action: "deny", reason };
 
   switch (name) {

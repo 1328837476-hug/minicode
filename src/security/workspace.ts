@@ -2,51 +2,53 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { checkPathParts, isSensitivePathname } from "./path-policy.js";
 
-export const WORKSPACE_ROOT = fs.realpathSync.native(process.cwd());
+export class Workspace {
+  readonly root: string;
 
-export function resolveAbsPath(pathStr: string): string {
-  const expanded = pathStr.replace(/^~(?=$|[/\\])/, () => process.env.HOME ?? process.env.USERPROFILE ?? "");
-  return path.resolve(WORKSPACE_ROOT, expanded);
-}
+  constructor(root = process.cwd()) {
+    this.root = fs.realpathSync.native(root);
+  }
 
-function isInsideWorkspace(fullPath: string): boolean {
-  const rel = path.relative(WORKSPACE_ROOT, fullPath);
-  return (
-    rel !== ".." &&
-    !rel.startsWith(".." + path.sep) &&
-    !path.isAbsolute(rel)
-  );
-}
+  resolve(input: string): string {
+    const expanded = input.replace(/^~(?=$|[/\\])/, () => process.env.HOME ?? process.env.USERPROFILE ?? "");
+    return path.resolve(this.root, expanded);
+  }
 
-export function isSensitivePath(fullPath: string): boolean {
-  return isSensitivePathname(path.relative(WORKSPACE_ROOT, fullPath));
-}
+  private contains(fullPath: string): boolean {
+    const relative = path.relative(this.root, fullPath);
+    return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+  }
 
-export function pathRestriction(fullPath: string, writing: boolean): string | undefined {
-  const result = inspectPath(fullPath, writing);
-  return typeof result === "string" ? result : undefined;
-}
+  isSensitive(fullPath: string): boolean {
+    return isSensitivePathname(path.relative(this.root, fullPath));
+  }
 
-export function inspectPath(fullPath: string, writing: boolean): fs.Stats | string | undefined {
-  if (!isInsideWorkspace(fullPath)) return "禁止访问工作目录之外的文件";
-  const relative = path.relative(WORKSPACE_ROOT, fullPath);
-  if (!relative) return;
-  const reason = checkPathParts(relative, writing);
-  if (reason) return reason;
-  let current = WORKSPACE_ROOT;
-  for (const part of relative.split(path.sep)) {
-    current = path.join(current, part);
-    const info = fs.lstatSync(current, { throwIfNoEntry: false });
-    if (!info) break;
-    if (info.isSymbolicLink()) return "禁止访问符号链接或目录联接";
-    if (!info.isDirectory() && (!info.isFile() || info.nlink > 1)) {
-      return "禁止访问特殊文件或多重硬链接文件";
+  restriction(fullPath: string, writing: boolean): string | undefined {
+    const result = this.inspect(fullPath, writing);
+    return typeof result === "string" ? result : undefined;
+  }
+
+  inspect(fullPath: string, writing: boolean): fs.Stats | string | undefined {
+    if (!this.contains(fullPath)) return "禁止访问工作目录之外的文件";
+    const relative = path.relative(this.root, fullPath);
+    if (!relative) return;
+    const reason = checkPathParts(relative, writing);
+    if (reason) return reason;
+    let current = this.root;
+    for (const part of relative.split(path.sep)) {
+      current = path.join(current, part);
+      const info = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (!info) break;
+      if (info.isSymbolicLink()) return "禁止访问符号链接或目录联接";
+      if (!info.isDirectory() && (!info.isFile() || info.nlink > 1)) {
+        return "禁止访问特殊文件或多重硬链接文件";
+      }
+      const actual = fs.realpathSync.native(current);
+      if (actual !== current &&
+          (path.relative(current, actual) !== "" || !this.contains(actual) || this.isSensitive(actual))) {
+        return "目标实际路径未通过工作区检查";
+      }
+      if (current === fullPath) return info;
     }
-    const actual = fs.realpathSync.native(current);
-    if (actual !== current &&
-        (path.relative(current, actual) !== "" || !isInsideWorkspace(actual) || isSensitivePath(actual))) {
-      return "目标实际路径未通过工作区检查";
-    }
-    if (current === fullPath) return info;
   }
 }

@@ -1,6 +1,5 @@
 import { isUtf8 } from "node:buffer";
 import * as fs from "node:fs";
-import { WORKSPACE_ROOT } from "../../security/workspace.js";
 import { cancelled, toolFailure } from "../errors.js";
 import { relativeName, walkFiles } from "../search/walk-files.js";
 import type { ToolDef } from "../types.js";
@@ -26,14 +25,14 @@ export const grepTool: ToolDef = {
     const needle = Buffer.from(pattern);
     const matches: Match[] = [];
     let skipped = 0;
-    for await (const { filename, size } of walkFiles(directory, undefined, ctx?.signal)) {
-      if (ctx?.signal?.aborted) return cancelled();
+    for await (const { filename, size } of walkFiles(directory, ctx)) {
+      if (ctx.signal?.aborted) return cancelled();
       if (size > 1024 * 1024) {
         skipped++;
         continue;
       }
-      const bytes = await fs.promises.readFile(filename, { signal: ctx?.signal });
-      ctx?.signal?.throwIfAborted();
+      const bytes = await fs.promises.readFile(filename, { signal: ctx.signal });
+      ctx.signal?.throwIfAborted();
       if (bytes.includes(0) || !isUtf8(bytes)) {
         skipped++;
         continue;
@@ -43,7 +42,7 @@ export const grepTool: ToolDef = {
       const text = bytes.toString("utf8");
       let hit = text.indexOf(pattern);
       if (hit < 0) continue;
-      const file = relativeName(WORKSPACE_ROOT, filename);
+      const file = relativeName(ctx.workspace.root, filename);
       let start = 0;
       for (let line = 1; hit >= 0; line++) {
         const newline = text.indexOf("\n", start);
@@ -60,7 +59,7 @@ export const grepTool: ToolDef = {
       }
     }
 
-    if (ctx?.signal?.aborted) return cancelled();
+    if (ctx.signal?.aborted) return cancelled();
     return { success: true, data: { matches, truncated: false, skipped } };
   },
 };

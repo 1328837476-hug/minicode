@@ -20,8 +20,9 @@ minicode 是一个用 TypeScript 从零实现的命令行编程助手，适合�
 | 06.6 | 终端输出与交互 | 日志摘要、Diff 折叠、等待动画 | ✅ 前三项完成 |
 | 07 | 代码搜索工具 | Glob、Grep、按行读取文件 | ✅ 基础完成 |
 | 08 | [流式输出与终端交互](./docs/superpowers/plans/2026-12-14-streaming.md) | 流式预览、工具状态展示、任务中断 | ✅ 基础完成 |
-| 09 | [MCP 工具扩展](./docs/superpowers/plans/2026-12-15-mcp-tools.md) | 连接本地服务、发现与注册工具、调用与取消 | 下一步 |
-| 10 | SubAgent | 任务委派、独立会话、工具权限与结果汇总 | 待实现 |
+| 09 | [MCP 工具扩展](./docs/superpowers/plans/2026-12-15-mcp-tools.md) | 连接本地服务、发现与注册工具、调用与取消 | ✅ 基础完成 |
+| 09.9 | [MCP 第三方兼容](./docs/superpowers/plans/2026-12-15-mcp-compatibility.md) | Draft-07 基础模式、可选工具名单、工作区入口 | 待实现 |
+| 10 | [SubAgent](./docs/superpowers/plans/2026-12-15-subagent.md) | 任务委派、独立会话、工具权限与结果汇总 | 待实现 |
 | 11 | Skill | 发现 `SKILL.md`、按需加载指令、复用任务流程 | 待实现 |
 | 12 | 任务规划与 TodoList | 任务拆解、进度追踪 | 待实现 |
 | 13 | [上下文管理](./docs/superpowers/plans/2026-12-14-context-management.md) | Token 统计、上下文压缩 | 待实现 |
@@ -30,7 +31,8 @@ minicode 是一个用 TypeScript 从零实现的命令行编程助手，适合�
 
 **近期验收目标**
 
-- **09 MCP**　接入一个本地只读示例服务。模型能发现并调用工具，取消调用或断开服务后，内置工具仍可使用。参见[逐项需求与验收](./docs/superpowers/specs/2026-12-15-mcp-tools-design.md)和[实施计划](./docs/superpowers/plans/2026-12-15-mcp-tools.md)。
+- **09 MCP**　离线测试已覆盖发现、调用、拒绝、取消和断线。手工联调见下方「MCP 外部工具」。参见[逐项需求与验收](./docs/superpowers/specs/2026-12-15-mcp-tools-design.md)和[实施计划](./docs/superpowers/plans/2026-12-15-mcp-tools.md)。
+- **09.9 MCP 兼容**　工作区 Node.js 入口可省略工具白名单，Draft-07、2019-09、2020-12 的基础模式可注册。参见[详细设计](./docs/superpowers/specs/2026-12-15-mcp-compatibility-design.md)。
 - **10 SubAgent**　主 Agent 能把一次代码检索交给只有指定只读工具的子 Agent。子 Agent 独立保存对话，向主 Agent 返回结论和文件位置。主任务取消时，子任务也停止。
 - **11 Skill**　用一份 `SKILL.md` 描述代码审查流程。用户指定该技能时加载正文，执行时沿用当前 Agent 的工具权限。
 
@@ -89,6 +91,10 @@ MINICODE_WORKSPACE=./workspaces/我的网站
 
 命令行的 `--workspace` 优先于 `MINICODE_WORKSPACE`。两者都没有设置时，使用启动目录。每次会话使用一个工作区，切换项目需要退出后重新启动。启动时仍从 Minicode 的 `.env` 加载密钥和日志设置。文件工具、项目配置 `minicode.config.json` 和检查命令的工作目录都跟随选中的项目。
 
+例如，`--workspace ./workspaces` 和 `--workspace ./workspaces/520` 会打开两个独立工作区。前者读取 `workspaces/minicode.config.json`，后者只读取 `workspaces/520/minicode.config.json`。在后者中执行 `read_file("index.html")` 时，程序读取 `workspaces/520/index.html`，搜索结果和修改预览也从 `520` 开始计算相对路径。
+
+程序内部可以在同一进程中同时维护多个项目。`loadProject(root)` 在创建项目时读取一次配置，并保存根目录、检查命令和禁用名单。`createToolCatalog(report, project)` 为每个会话创建独立工具目录。文件操作、审批和子进程都使用该目录绑定的项目，宿主进程的当前目录保持不变。
+
 例如，在 `You:` 后输入以下请求。
 
 ```text
@@ -129,11 +135,13 @@ MINICODE_LOG_LLM_RESPONSE=1
 
 ## 一轮对话如何运行
 
+查看 [项目架构与执行时序图](./docs/architecture.md)，从启动、模型决策一路跟到工具审批和结果回写。
+
 从 [runCodingAgentLoop()](./src/cli/repl.ts) 开始阅读源码。它负责接收用户输入、维护对话记录，再由 [runAgentTurn()](./src/agent/agent.ts) 处理当前任务中的多次模型调用。
 
 1. 将用户输入追加到 `conversation`。首次对话时，消息列表中已经包含 `SYSTEM_PROMPT` 和 `ERROR_RECOVERY_PROMPT`。
-2. `agent.ts` 直接调用 `executeLlmCall()`，通过 OpenAI SDK 请求 DeepSeek。当前代码指定的模型是 `deepseek-flash`，工具描述由 `buildOpenAITools()` 根据 `TOOL_REGISTRY` 生成。
-3. 如果模型返回 `tool_calls`，程序先保存这条助手消息，再按顺序执行每个工具。
+2. `agent.ts` 在每一步调用 `catalog.snapshot()`，把当前可用的内置工具和 MCP 工具描述交给 `executeLlmCall()`，通过 OpenAI SDK 请求 DeepSeek。当前模型是 `deepseek-flash`。
+3. 如果模型返回 `tool_calls`，程序先保存这条助手消息，再按顺序从本步快照查找工具。执行前会核对工具是否仍然有效。审批期间被停用的工具不能继续执行，同名新服务也不能接管旧调用。
 4. 每个结果都以 `role: "tool"` 写回对话，通过 `tool_call_id` 关联原始调用。通常程序带着这些结果回到第 2 步。若用户拒绝授权，程序补齐同批剩余调用的取消结果并结束本轮。
 5. 如果模型没有请求工具，程序显示并保存回答，等待下一次用户输入。
 
@@ -152,7 +160,7 @@ MINICODE_LOG_LLM_RESPONSE=1
 
 ### 配置项目工具
 
-程序启动时读取工作区根目录的 [minicode.config.json](./minicode.config.json)，修改后重启生效。`disabledTools` 中的工具会从模型可见列表和本地执行器同时移除。程序内部还可用 `unregisterTool(name)` 注销当前进程中的工具，模型不能自行调用这个管理函数。
+程序只读取当前工作区根目录的 `minicode.config.json`，修改后重启生效。启动提示会显示配置文件的完整路径。仓库自带的[配置示例](./minicode.config.json)仅在工作区为 minicode 仓库本身时生效。`disabledTools` 中的工具会从模型可见列表和本地执行器同时移除。程序内部还可用 `catalog.unregisterTool(name)` 注销当前会话中的内置工具，其他会话不受影响。模型不能自行调用这个管理函数。
 
 例如，下面的完整配置会停用删除工具，保留类型检查，新增一个带参数的本地脚本检查。请把示例路径换成项目中已有的可信脚本。
 
@@ -188,7 +196,69 @@ MINICODE_LOG_LLM_RESPONSE=1
 
 系统提示词要求助手在改动代码后调用 `run_check`。程序目前没有强制执行这一步，确认修改结果时请查看实际检查命令和退出码。
 
+## MCP 外部工具
+
+查看 [MCP 交互时序图](./docs/mcp-sequence.md)，跟踪工作区启动、工具发现、模型调用、断线和退出。
+
+每个工作区独立选择 MCP 服务。程序不会向上查找配置，也不会从 minicode 安装目录继承服务。切换工作区后需重新启动并审批。没有配置文件时，程序仍可使用内置文件工具，不会自动向项目写入配置或示例代码。
+
+| 在 minicode 根目录启动 | 实际读取的配置 |
+| --- | --- |
+| `npm start -- --workspace .` | `./minicode.config.json` |
+| `npm start` 且 `MINICODE_WORKSPACE=./workspaces` | `./workspaces/minicode.config.json` |
+| `npm start -- --workspace ./workspaces/520` | `./workspaces/520/minicode.config.json` |
+
+例如，要让 `520` 独立使用术语表，就在 `workspaces/520/minicode.config.json` 中写入下面的配置。文件已存在时只合并 `mcpServers` 下的条目，保留原来的 `checks`、`disabledTools` 和其他服务。
+
+```json
+{
+  "mcpServers": {
+    "glossary": {
+      "enabled": true,
+      "preset": "glossary",
+      "args": [],
+      "allowedTools": ["lookup"],
+      "timeoutMs": 15000
+    }
+  }
+}
+```
+
+每个启用的服务在 `preset` 和 `script` 中选一项。
+
+- `preset` 目前只支持 `glossary`。入口随 minicode 提供，项目无需复制 `examples/mcp` 或安装示例依赖。术语表只查询内存中的词条。
+- `script` 指向工作区自己的 JS 或 TS 脚本。例如 `"script": "tools/docs.mjs"` 在上述项目中指向 `workspaces/520/tools/docs.mjs`。绝对路径、越界路径和链接不能作为项目脚本。缺失的脚本不会回退到安装目录。
+
+两种服务都用 Node.js 启动，子进程工作目录固定为审批时显示的当前工作区。项目不能配置命令、环境变量或工作目录。每个工作区最多 4 个服务。模型看到的名字会带上服务前缀，例如 `mcp__glossary__lookup`，真正发给进程的仍是原名 `lookup`。
+
+启动和调用是两次独立确认：
+
+1. 启动前展示工作区、服务名和完整命令。只有选择「允许一次」才会创建进程。确认期间如果脚本被换成另一个文件，即使内容相同也会跳过。
+2. 每一次调用再展示服务、原名和完整参数。编辑文件时按过的「本轮允许」不能代替这次确认。
+
+手工检查时，在 minicode 根目录执行 `npm start -- --workspace ./workspaces/520`，核对启动提示中的配置路径，批准术语表后输入以下请求。
+
+```text
+请用术语表查 MCP，最多一条，带分类
+```
+
+再批准这一次调用。回答里应出现「模型上下文协议」和分类「协议」。拒绝调用会保留连接。请求发出后按 `Ctrl+C` 取消会关闭该服务，重启后可重新连接。其他服务和内置工具仍可使用。退出程序后，示例进程应停止。
+
+离线测试使用模拟模型，不会访问 DeepSeek。上面的手工步骤才需要有效的 `DEEPSEEK_API_KEY`。试完后从配置里删掉 `mcpServers`，或把 `enabled` 改成 `false`，重启即恢复原行为。
+
+| 现象 | 程序怎么处理 |
+| --- | --- |
+| 配置写错、拒绝启动、脚本在确认时变了 | 跳过该服务，不写进对话 |
+| 调用参数不是合法 JSON，或类型不对 | 不询问、不发送，把错误交回模型 |
+| 你拒绝这一次调用 | 停止本轮，连接保留 |
+| 调用发出后超时或服务断开 | 撤下该服务的工具。结果可能已经在对方执行，详情里会有 `outcome: "unknown"` |
+| 外部工具只返回图片等非文本 | 不把字节放进对话，记为无法展示 |
+
+外部工具的说明和返回内容只供当前任务参考。它们不能改变授权，也不能要求程序自动打开其中的链接。批准启动意味着这个本地程序以当前用户权限运行，路径限制管不到它自己再启动的进程。
+
 ## 权限与确认
+
+查看 [权限设计图](./docs/architecture.md#5-权限设计)，了解哪些工具可以直接执行、哪些需要逐次确认，以及本轮授权的适用范围。
 
 | 处理方式 | 操作 |
 | --- | --- |
@@ -209,7 +279,7 @@ MINICODE_LOG_LLM_RESPONSE=1
 
 编辑、覆盖和删除仅适用于不含空字节的 UTF-8 文本文件。审批前程序读取原文并记录文件标识及状态变更时间，操作前再次检查路径、文件标识、状态变更时间与完整原文。即使同名替换文件内容相同，也需要重新审批。新建使用独占创建，目标已存在时不会覆盖。
 
-自定义检查会复查入口脚本。检查进程仅继承运行所需的部分环境变量，仍可自行读取磁盘上的文件。运行前请确认脚本和依赖可信。
+自定义检查和 MCP 服务在审批前后都会核对入口文件的身份、变更时间和 SHA-256 摘要。即使内容相同，替换入口文件也会使本次授权失效。这个检查只覆盖入口文件。检查进程仅继承运行所需的部分环境变量，仍可自行读取磁盘上的文件。运行前请确认脚本和依赖可信。
 
 ## 异常恢复与执行边界
 
