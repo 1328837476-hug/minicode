@@ -1,46 +1,345 @@
 # minicode
 
-minicode 是一个用 TypeScript 从零实现的命令行编程助手，适合用来学习模型如何调用工具、观察执行结果并决定下一步行动。程序从 [src/main.ts](./src/main.ts) 启动，核心循环在 [src/agent/agent.ts](./src/agent/agent.ts)。
+minicode 是一个用 TypeScript 从零构建的终端编程助手，后续尝试拓展为通用 Agent，并通过客户端打造个人 Agent。
 
-重构前的[单文件版本](./examples/single-file/coding_agent_from_scratch.ts)和[配套日志模块](./examples/single-file/logger.ts)保存在 `examples/single-file/`，方便对照学习。配置好密钥后，可在项目根目录运行 `npx tsx examples/single-file/coding_agent_from_scratch.ts` 启动旧版。`npm start` 仍然启动模块化版本。
+项目从单文件 Agent 原型开始，逐步实现多轮对话、工具调用、代码搜索、文件修改、权限审批、检查执行、流式交互和本地 MCP 扩展。当前重点从“让 Agent 能执行任务”转向“让任务具备可验证、可恢复、可持续推进的运行时”。
 
-**第一次读 TypeScript？** 配置密钥并跑通 `npm start` 后，可打开[零基础代码导览](./READING.md)。
+仓库同时记录代码实现、架构演进、模块 TodoList 和验收过程，适合用来学习一个 AI Coding Agent 如何从原型逐步演化为工程化系统。
 
-## 学习路线
+[快速开始](#快速开始) · [当前状态](#当前状态) · [模块开发总览](#模块开发总览) · [架构演进](#架构演进) · [当前架构](./docs/architecture.md) · [学习路线](#学习路线)
 
-| 阶段 | 功能 | 主要学习内容 | 状态 |
+## 当前状态
+
+**当前在 H00，已复现两个 MCP 问题，下一步定位并发超时。** 更新于 2026-12-18。
+
+| 状态 | 含义 | 当前范围 |
+| --- | --- | --- |
+| ✅ 已完成 | 代码和测试已经支持，README 可以描述为当前能力 | 01～09.9 基础 CLI、本地 MCP、权限审批、检查执行和流式交互 |
+| 🟡 进行中 | 已有实现或验证工作，验收条件尚未完成 | [H00 任务与终端基线](./docs/superpowers/plans/2026-12-18-harness-baseline.md) |
+| 📐 已设计 | 已有架构和实施文档，代码尚未交付 | [H01 运行时与终端交互](./docs/superpowers/plans/2026-12-18-runtime-terminal.md)、H02 |
+| ⏭️ 后续 | 已进入路线图，尚未开始实施 | H03～H10 |
+
+当前程序以[项目架构与执行时序](./docs/architecture.md)为准。终端交互和 Harness 设计稿可以查看[终端设计](./docs/terminal-design.md)、[离线交互原型](./docs/terminal-preview.html)和[Harness 顶层设计](./docs/harness-design.md)。离线原型使用模拟数据，不能作为功能验收结果。
+
+### 当前 H00 TodoList
+
+- [x] **复现本地服务超时**。类型检查通过。全量测试默认并发时 151/157 通过，6 项 MCP 测试超时。串行时 157/157 通过，超时原因待查。
+- [x] **确认第三方服务的接入限制**。当前仅支持随附术语表和本地 Node.js 脚本。`npx`、`uvx` 和 HTTP 配置均在解析时被拒绝，尚未尝试连接。
+- [ ] **定位超时**。分别记录子进程启动、握手、工具发现和关闭耗时，比较并发与串行结果。
+- [ ] **补齐三个任务**。用术语表对照第三方接入，验证失败测试能经授权修复并通过，验证拒绝写入后原文件不变且同批后续操作停止。
+- [ ] **保存终端回放**。逐项核对审批、取消、最终输出和资源释放，确保改造前后可以比较。
+
+三个任务都能独立复跑，且能对照预期与实际结果后，进入 H01。复现命令与测试记录见 [H00 实施计划](./docs/superpowers/plans/2026-12-18-harness-baseline.md)。第三方服务的真实调用在 H03 验收。
+
+## 模块开发总览
+
+状态图例为 ✅ 已完成、🟡 进行中、📐 已设计、⏭️ 后续。每个模块的详细任务按[统一模块清单](./docs/module-checklist.md)验收功能、异常处理与终端交互。
+
+<details>
+<summary>第一阶段 · Agent 基础能力（已完成）</summary>
+
+| 模块 | 状态 | TodoList | 架构变化 |
 | --- | --- | --- | --- |
-| 01 | 基础 LLM 对话 | API、消息结构、多轮对话 | ✅ 已完成 |
-| 02 | Function Calling | Tool Schema、工具注册与调用 | ✅ 已完成 |
-| 03 | ReAct 循环 | 自主决策与工具反馈 | ✅ 已完成 |
-| 04 | 代码验证工具 | 命令执行、验证闭环 | ✅ 基础完成 |
-| 05 | 异常恢复与自主纠错 | 错误反馈、执行器、循环控制 | ✅ 基础完成 |
-| 06 | 文件操作安全与权限确认 | 工作目录限制、操作授权、Diff 预览 | ✅ 基础完成 |
-| 06.5 | 工具框架优化 | 参数校验、审批流程、单文件删除、检查配置 | ✅ 基础完成 |
-| 06.6 | 终端输出与交互 | 日志摘要、Diff 折叠、等待动画 | ✅ 前三项完成 |
-| 07 | 代码搜索工具 | Glob、Grep、按行读取文件 | ✅ 基础完成 |
-| 08 | [流式输出与终端交互](./docs/superpowers/plans/2026-12-14-streaming.md) | 流式预览、工具状态展示、任务中断 | ✅ 基础完成 |
-| 09 | [MCP 工具扩展](./docs/superpowers/plans/2026-12-15-mcp-tools.md) | 连接本地服务、发现与注册工具、调用与取消 | ✅ 基础完成 |
-| 09.9 | [MCP 第三方兼容](./docs/superpowers/plans/2026-12-15-mcp-compatibility.md) | Draft-07 基础模式、可选工具名单、工作区入口 | 待实现 |
-| 10 | [SubAgent](./docs/superpowers/plans/2026-12-15-subagent.md) | 任务委派、独立会话、工具权限与结果汇总 | 待实现 |
-| 11 | Skill | 发现 `SKILL.md`、按需加载指令、复用任务流程 | 待实现 |
-| 12 | 任务规划与 TodoList | 任务拆解、进度追踪 | 待实现 |
-| 13 | [上下文管理](./docs/superpowers/plans/2026-12-14-context-management.md) | Token 统计、上下文压缩 | 待实现 |
-| 14 | 会话持久化 | 历史记录、恢复会话 | 待实现 |
-| 15 | 项目级指令 | AGENTS.md、项目上下文注入 | 待实现 |
+| 01 基础 LLM 对话 | ✅ | [x] 请求模型<br>[x] 保存多轮消息 | 从一次请求变为带消息历史的会话 |
+| 02 Function Calling | ✅ | [x] 定义 Tool Schema<br>[x] 注册并执行工具 | 模型输出从纯文本扩展为结构化工具调用 |
+| 03 ReAct 循环 | ✅ | [x] 读取工具结果<br>[x] 继续模型决策 | 增加 Agent 循环，连接模型决策与工具反馈 |
+| 04 代码验证工具 | ✅ | [x] 执行检查<br>[x] 回写退出结果 | 增加外部检查进程和验证闭环 |
+| 05 异常恢复与自主纠错 | ✅ | [x] 返回结构化错误<br>[x] 控制循环边界 | 执行器成为错误反馈和重试之间的边界 |
 
-**近期验收目标**
+</details>
 
-- **09 MCP**　离线测试已覆盖发现、调用、拒绝、取消和断线。手工联调见下方「MCP 外部工具」。参见[逐项需求与验收](./docs/superpowers/specs/2026-12-15-mcp-tools-design.md)和[实施计划](./docs/superpowers/plans/2026-12-15-mcp-tools.md)。
-- **09.9 MCP 兼容**　工作区 Node.js 入口可省略工具白名单，Draft-07、2019-09、2020-12 的基础模式可注册。参见[详细设计](./docs/superpowers/specs/2026-12-15-mcp-compatibility-design.md)。
-- **10 SubAgent**　主 Agent 能把一次代码检索交给只有指定只读工具的子 Agent。子 Agent 独立保存对话，向主 Agent 返回结论和文件位置。主任务取消时，子任务也停止。
-- **11 Skill**　用一份 `SKILL.md` 描述代码审查流程。用户指定该技能时加载正文，执行时沿用当前 Agent 的工具权限。
+<details>
+<summary>第二阶段 · 编程工具与安全边界（已完成）</summary>
+
+| 模块 | 状态 | TodoList | 架构变化 |
+| --- | --- | --- | --- |
+| 06 文件操作安全与权限确认 | ✅ | [x] 限制工作区路径<br>[x] Diff 预览与审批 | 文件操作增加路径策略、授权和变更预览 |
+| 06.5 工具框架优化 | ✅ | [x] 参数校验<br>[x] 工具注册与撤销 | 工具从分散分支收敛到目录、校验器和执行器 |
+| 06.6 终端输出与交互 | ✅ | [x] 日志摘要<br>[x] Diff 折叠与等待动画 | 执行状态与终端展示开始分离 |
+| 07 代码搜索工具 | ✅ | [x] Glob 搜索<br>[x] Grep 搜索<br>[x] 按行读取 | 只读搜索工具复用统一路径策略和结果格式 |
+
+</details>
+
+<details>
+<summary>第三阶段 · 流式交互与外部工具（已完成）</summary>
+
+| 模块 | 状态 | TodoList | 架构变化 |
+| --- | --- | --- | --- |
+| 08 流式输出与任务中断 | ✅ | [x] 流式预览<br>[x] 工具状态展示<br>[x] 任务取消 | 模型响应、工具执行和终端临时状态形成事件流 |
+| 09 MCP 工具扩展 | ✅ | [x] 启动本地服务<br>[x] 发现并注册工具<br>[x] 调用与取消 | 统一工具目录增加跨进程 MCP 服务作为工具来源 |
+| 09.9 MCP 脚本兼容 | ✅ | [x] 基础 Schema 校验<br>[x] 工作区脚本入口<br>[x] 可选工具名单 | MCP 配置增加入口校验、工具筛选和服务边界 |
+
+</details>
+
+<details open>
+<summary>H00 · 任务与终端基线（进行中）</summary>
+
+| 模块 | 状态 | TodoList | 架构变化 |
+| --- | --- | --- | --- |
+| H00 任务与终端基线 | 🟡 | [x] 记录并发超时<br>[ ] 固定三个任务<br>[ ] 保存终端回放 | 从单项测试转为任务、终端和资源释放的共同基线 |
+
+</details>
+
+<details open>
+<summary>H01 · 独立运行时与终端交互（已设计，下一步）</summary>
+
+| 模块 | 状态 | TodoList | 架构变化 |
+| --- | --- | --- | --- |
+| H01 独立运行时与终端交互 | 📐 | [ ] 注入模型、审批和事件接收方<br>[ ] 迁移会话所有权<br>[ ] 统一终端控制器 | 将会话执行核心从 `src/cli/repl.ts` 和终端输出中分离 |
+
+</details>
+
+<details>
+<summary>H02～H05 · 权限闭环与第三方工具（已设计或后续）</summary>
+
+| 模块 | 状态 | TodoList | 架构变化 |
+| --- | --- | --- | --- |
+| H02 权限与验证闭环 | 📐 | [ ] 完成 Diff 和受控检查<br>[ ] 验证拒绝写入<br>[ ] 保存结果证据 | 将授权、修改、检查和验证结果组织成可复跑闭环 |
+| H03 第三方 MCP 接入 | ⏭️ | [ ] 接入 `npx`<br>[ ] 接入 `uvx`<br>[ ] 接入 HTTP | MCP 连接从随附本地服务扩展到多种外部服务入口 |
+| H04 项目指令与上下文 | ⏭️ | [ ] 读取项目指令<br>[ ] 管理上下文预算<br>[ ] 保留任务约束 | 为模型上下文增加项目来源、作用范围和预算管理 |
+| H05 MCP 服务管理 | ⏭️ | [ ] 管理用户级和项目级配置<br>[ ] 支持会话内 `/mcp`<br>[ ] 处理热插拔 | 服务生命周期从启动时配置扩展到会话内管理 |
+
+</details>
+
+<details>
+<summary>H06～H10 · 长任务与协作扩展（后续）</summary>
+
+| 模块 | 状态 | TodoList | 架构变化 |
+| --- | --- | --- | --- |
+| H06 检查点与安全恢复 | ⏭️ | [ ] 保存检查点<br>[ ] 重启后核对工作区<br>[ ] 不自动重放未知操作 | 会话执行扩展为可恢复任务，并区分已知结果与未知副作用 |
+| H07 任务计划与完成判定 | ⏭️ | [ ] 管理任务依赖<br>[ ] 识别阻塞步骤<br>[ ] 使旧验证失效 | Agent 从单轮决策扩展为具有依赖和完成条件的任务执行 |
+| H08 Skills 与 Hooks | ⏭️ | [ ] 按需加载技能<br>[ ] 接收脱敏事件<br>[ ] 保持外部命令审批 | 在 Agent 周围增加受控指令扩展和事件钩子 |
+| H09 只读 SubAgent | ⏭️ | [ ] 创建独立子会话<br>[ ] 继承只读工具边界<br>[ ] 支持父任务取消 | 单 Agent 执行扩展为受权限约束的只读委派 |
+| H10 扩展市场与多模型 | ⏭️ | [ ] 展示扩展来源和版本<br>[ ] 导入扩展<br>[ ] 验证第二模型 | 将工具扩展和模型请求接口整理为可分发、可替换的边界 |
+
+</details>
+
+完整依赖、并行关系和各阶段终端画面见 [Harness 完整路线图](./docs/harness-roadmap.md)。H00～H10 的详细实施顺序见[后续开发路线](./docs/harness-roadmap.md)。
+
+## 架构演进
+
+这一节只展开四个关键转折点。每个模块均遵循“解决的问题、TodoList、架构变化、关键文件、验收结果”的记录方式。已完成内容来自当前代码，目标架构会单独标注。
+
+<details>
+<summary>01～05 · 从单文件原型到模块化 Agent（已完成）</summary>
+
+### 01～05 · 从单文件原型到模块化 Agent
+
+**解决的问题**
+
+单文件版本把模型请求、ReAct 循环、工具执行和终端交互放在同一个文件中，适合学习起步流程，难以继续扩展工具、安全边界和测试。
+
+**架构变化**
+
+```mermaid
+flowchart LR
+    userA[用户输入] --> single[coding_agent_from_scratch.ts]
+    single --> modelA[模型请求]
+    single --> loopA[ReAct 循环]
+    single --> toolsA[工具执行]
+    single --> outputA[终端输出]
+```
+
+```mermaid
+flowchart LR
+    userB[用户输入] --> repl[src/cli/repl.ts]
+    repl --> loopB[src/agent/agent.ts]
+    loopB --> llm[src/llm]
+    loopB --> executor[src/tools/executor.ts]
+    executor --> builtin[src/tools/builtin]
+    executor --> security[src/security]
+    repl --> outputB[src/cli]
+```
+
+| 维度 | 变更前 | 变更后 |
+| --- | --- | --- |
+| 核心职责 | 单文件同时处理模型、循环、工具和输出 | CLI、Agent、LLM、工具和安全模块分别承担职责 |
+| 执行链路 | 直接在一个脚本内调用工具 | `repl` → `agent` → `executor` → 工具实现 |
+| 测试方式 | 依赖整段脚本运行 | Agent、工具和 CLI 可以分别测试 |
+| 当前状态 | 历史原型保留用于对照 | 模块化版本由 `npm start` 启动 |
+
+**关键文件**
+
+- [src/main.ts](./src/main.ts)
+- [src/cli/repl.ts](./src/cli/repl.ts)
+- [src/agent/agent.ts](./src/agent/agent.ts)
+- [examples/single-file/coding_agent_from_scratch.ts](./examples/single-file/coding_agent_from_scratch.ts)
+- [tests/agent/](./tests/agent/)
+
+**验收结果**
+
+模块化 Agent 已落地。单文件版本仍保留，便于对照模块拆分前后的调用链。
+
+</details>
+
+<details>
+<summary>06～08 · 从工具调用到安全执行和事件展示（已完成）</summary>
+
+### 06～08 · 从工具调用到安全执行和事件展示
+
+**解决的问题**
+
+工具能够执行以后，需要限制工作区边界、确认写入和脚本运行、展示改动，并让流式输出和取消不改变工具执行结果。
+
+**架构变化**
+
+```mermaid
+flowchart LR
+    agentC[Agent] --> executorC[工具执行器]
+    executorC --> builtinC[内置工具]
+    executorC --> checkC[检查进程]
+    builtinC --> filesystemC[工作区文件]
+```
+
+```mermaid
+flowchart LR
+    agentD[Agent] --> catalogD[工具目录]
+    catalogD --> executorD[工具执行器]
+    executorD --> policyD[路径与权限策略]
+    policyD --> approvalD[审批与 Diff]
+    approvalD --> builtinD[内置工具]
+    approvalD --> checkD[受控检查]
+    agentD --> eventsD[模型与工具事件]
+    eventsD --> cliD[终端展示]
+```
+
+| 维度 | 变更前 | 变更后 |
+| --- | --- | --- |
+| 工具边界 | 工具直接访问文件或进程 | 路径策略、权限审批和入口校验共同约束执行 |
+| 状态展示 | 输出工具结果 | 增加流式预览、等待状态、Diff 和取消状态 |
+| 执行结果 | 只返回成功或失败 | 返回结构化错误、退出码、输出和取消结果 |
+| 测试方式 | 验证单个工具 | 覆盖审批、拒绝、取消、超时和资源释放 |
+
+**关键文件**
+
+- [src/security/](./src/security/)
+- [src/tools/approval.ts](./src/tools/approval.ts)
+- [src/tools/executor.ts](./src/tools/executor.ts)
+- [src/tools/validator.ts](./src/tools/validator.ts)
+- [src/cli/model-output.ts](./src/cli/model-output.ts)
+- [tests/tools/](./tests/tools/)
+- [tests/cli/](./tests/cli/)
+
+**验收结果**
+
+基础权限、Diff 预览、检查执行、流式预览和任务取消已经支持。H02 仍需用固定任务验证修改、检查和拒绝写入的完整闭环。
+
+</details>
+
+<details>
+<summary>09 · 从内置工具到本地 MCP 扩展（已完成）</summary>
+
+### 09 · 从内置工具到本地 MCP 扩展
+
+**解决的问题**
+
+Agent 原本只能使用进程内注册的工具。每增加一种外部能力，都需要修改 minicode 的工具实现。
+
+**架构变化**
+
+```mermaid
+flowchart LR
+    agentE[Agent] --> executorE[工具执行器]
+    executorE --> builtinE[内置工具]
+```
+
+```mermaid
+flowchart LR
+    agentF[Agent] --> catalogF[统一工具目录]
+    catalogF --> executorF[工具执行器]
+    executorF --> builtinF[内置工具]
+    executorF --> externalF[外部工具调用]
+    externalF --> clientF[MCP Client]
+    clientF --> sessionF[MCP Session]
+    sessionF --> serverF[本地 MCP Server]
+```
+
+| 维度 | 变更前 | 变更后 |
+| --- | --- | --- |
+| 工具来源 | 进程内置工具 | 内置工具和本地 MCP 服务 |
+| 工具注册 | 静态注册 | 服务启动后发现并发布工具 |
+| 执行方式 | 进程内调用 | 执行器按工具类型分发到进程内或跨进程调用 |
+| 权限控制 | 工具操作审批 | 增加服务启动确认和每次外部调用确认 |
+| 故障边界 | Agent 与工具共用进程 | MCP 服务可以超时、断开并被撤下 |
+
+**关键文件**
+
+- [src/mcp/config.ts](./src/mcp/config.ts)
+- [src/mcp/session.ts](./src/mcp/session.ts)
+- [src/mcp/client.ts](./src/mcp/client.ts)
+- [src/tools/catalog.ts](./src/tools/catalog.ts)
+- [src/tools/executor.ts](./src/tools/executor.ts)
+- [tests/mcp/](./tests/mcp/)
+- [docs/mcp-sequence.md](./docs/mcp-sequence.md)
+- [docs/adr/0001-mcp-extension-boundary.md](./docs/adr/0001-mcp-extension-boundary.md)
+
+**验收结果**
+
+本地 Node.js MCP 服务的启动、发现、工具注册、调用、取消和退出链路已经落地。`npx`、`uvx`、HTTP 服务和会话内服务管理仍属于 H03～H05 的后续工作。
+
+</details>
+
+<details open>
+<summary>H01 · 从终端耦合到独立运行时（已设计，下一步）</summary>
+
+### H01 · 从终端耦合到独立运行时
+
+**目标**
+
+让执行核心可以脱离真实终端和 DeepSeek 密钥运行，使模拟模型、CLI 和未来客户端共享同一套会话与工具执行逻辑。
+
+**目标架构**
+
+```mermaid
+flowchart LR
+    cliG[CLI 输入输出] --> controllerG[终端控制器]
+    controllerG <--> runtimeG[Agent Runtime]
+    runtimeG --> modelG[模型接口]
+    runtimeG --> approvalG[审批接口]
+    runtimeG --> eventG[事件接收方]
+    runtimeG --> toolsG[工具目录与执行器]
+    toolsG --> workspaceG[工作区]
+```
+
+| 维度 | 当前实现 | H01 目标 |
+| --- | --- | --- |
+| 核心职责 | 会话历史仍由 `src/cli/repl.ts` 持有 | 运行时持有会话和单轮执行状态 |
+| 模型依赖 | `src/agent/agent.ts` 直接依赖 DeepSeek | 通过模型接口注入真实模型或模拟模型 |
+| 终端依赖 | Agent 直接使用日志和展示模块 | 终端通过输入、输出、审批和事件接口接入 |
+| 测试方式 | 主要通过 CLI 和模型模拟测试 | 可以无终端、无密钥复用同一任务 |
+| 当前状态 | H01 尚未交付 | 见 [H01 实施计划](./docs/superpowers/plans/2026-12-18-runtime-terminal.md) |
+
+**关键文件**
+
+- [docs/harness-design.md](./docs/harness-design.md)
+- [docs/harness-roadmap.md](./docs/harness-roadmap.md)
+- [docs/superpowers/plans/2026-12-18-runtime-terminal.md](./docs/superpowers/plans/2026-12-18-runtime-terminal.md)
+
+**验收结果**
+
+当前仍是目标架构。仓库中尚不存在 `src/runtime/`，也没有完成无密钥导入执行核心的验收。
+
+</details>
+
+## 交付判断
+
+每个模块都需要同时说明代码、测试和用户可观察结果。只有设计文档或接口草图不能单独算作交付。
+
+| 交付证据 | 需要回答的问题 |
+| --- | --- |
+| 代码 | 模块边界和调用链是否已经实现 |
+| 测试 | 正常、失败、取消和边界场景是否可复跑 |
+| 终端或接口 | 用户能看到什么，审批和状态如何变化 |
+| 数据与副作用 | 文件、进程、连接和会话状态是否符合预期 |
+| 已知限制 | 哪些能力还没有真实验收，哪些结果仍然未知 |
+
+详细的模块验收格式见[模块设计与验收模板](./docs/module-checklist.md)。完整路线和依赖关系见[Harness 完整路线图](./docs/harness-roadmap.md)。
+
+## 快速开始
 
 > **运行前请注意**
 >
 > 文件工具限制在当前工作区内。读取的文件内容和检查输出可能随对话发送给 DeepSeek，文件名规则无法识别源码中硬编码的密钥。请只在可信的项目中运行。检查命令仍以当前用户权限运行，文件工具的路径规则无法隔离子进程。
-
-## 快速开始
 
 准备好 Node.js、npm 和 DeepSeek API 密钥，在项目根目录执行以下命令。
 
@@ -198,6 +497,8 @@ MINICODE_LOG_LLM_RESPONSE=1
 
 ## MCP 外部工具
 
+下文介绍当前可运行的本地服务。通用 `mcpServers`、`minicode mcp` 子命令与会话内 `/mcp` 菜单见[可插拔 MCP 扩展设计](./docs/superpowers/specs/2026-12-18-mcp-extensions-design.md)，这些功能尚未上线。
+
 查看 [MCP 交互时序图](./docs/mcp-sequence.md)，跟踪工作区启动、工具发现、模型调用、断线和退出。
 
 每个工作区独立选择 MCP 服务。程序不会向上查找配置，也不会从 minicode 安装目录继承服务。切换工作区后需重新启动并审批。没有配置文件时，程序仍可使用内置文件工具，不会自动向项目写入配置或示例代码。
@@ -225,6 +526,8 @@ MINICODE_LOG_LLM_RESPONSE=1
 ```
 
 每个启用的服务在 `preset` 和 `script` 中选一项。
+
+省略 `allowedTools` 时，发现到的工具仍需通过名称和参数模式校验。显式空数组无效。Draft-07、2019-09、2020-12 只支持[基础子集](./docs/superpowers/specs/2026-12-15-mcp-compatibility-design.md)。
 
 - `preset` 目前只支持 `glossary`。入口随 minicode 提供，项目无需复制 `examples/mcp` 或安装示例依赖。术语表只查询内存中的词条。
 - `script` 指向工作区自己的 JS 或 TS 脚本。例如 `"script": "tools/docs.mjs"` 在上述项目中指向 `workspaces/520/tools/docs.mjs`。绝对路径、越界路径和链接不能作为项目脚本。缺失的脚本不会回退到安装目录。
@@ -288,3 +591,26 @@ MINICODE_LOG_LLM_RESPONSE=1
 - `edit_file` 缺少 `old_str` 时返回 `INVALID_ARGUMENTS`。明确传入空字符串仍会新建或覆盖文件。匹配失败时返回 `TEXT_NOT_FOUND`，原文件保持不变。
 - `run_check` 收到非零退出码时返回 `CHECK_FAILED` 和检查输出，超时则返回 `TIMEOUT`。
 - 每次用户输入最多触发 20 步模型决策（`MAX_STEPS`）。同一步可以执行多个工具。达到上限或模型请求失败时，程序保留对话并等待下一次输入，已写入的文件不会自动回滚。
+
+## 学习路线
+
+01～09.9 记录基础 CLI 的实现过程。查看当前工作和下一步，请回到[当前状态](#当前状态)。
+
+**第一次读 TypeScript？** 跑通 `npm start` 后，可从[零基础代码导览](./READING.md)开始。程序从 [src/main.ts](./src/main.ts) 启动，核心循环在 [src/agent/agent.ts](./src/agent/agent.ts)。
+
+重构前的[单文件版本](./examples/single-file/coding_agent_from_scratch.ts)和[配套日志模块](./examples/single-file/logger.ts)保存在 `examples/single-file/`，方便对照学习。配置好密钥后，可在项目根目录运行 `npx tsx examples/single-file/coding_agent_from_scratch.ts` 启动旧版。`npm start` 仍然启动模块化版本。
+
+| 阶段 | 功能 | 主要学习内容 | 状态 |
+| --- | --- | --- | --- |
+| 01 | 基础 LLM 对话 | API、消息结构、多轮对话 | ✅ 已完成 |
+| 02 | Function Calling | Tool Schema、工具注册与调用 | ✅ 已完成 |
+| 03 | ReAct 循环 | 自主决策与工具反馈 | ✅ 已完成 |
+| 04 | 代码验证工具 | 命令执行、验证闭环 | ✅ 基础完成 |
+| 05 | 异常恢复与自主纠错 | 错误反馈、执行器、循环控制 | ✅ 基础完成 |
+| 06 | 文件操作安全与权限确认 | 工作目录限制、操作授权、Diff 预览 | ✅ 基础完成 |
+| 06.5 | 工具框架优化 | 参数校验、审批流程、单文件删除、检查配置 | ✅ 基础完成 |
+| 06.6 | 终端输出与交互 | 日志摘要、Diff 折叠、等待动画 | ✅ 前三项完成 |
+| 07 | 代码搜索工具 | Glob、Grep、按行读取文件 | ✅ 基础完成 |
+| 08 | [流式输出与终端交互](./docs/superpowers/plans/2026-12-14-streaming.md) | 流式预览、工具状态展示、任务中断 | ✅ 基础完成 |
+| 09 | [MCP 工具扩展](./docs/superpowers/plans/2026-12-15-mcp-tools.md) | 连接本地服务、发现与注册工具、调用与取消 | ✅ 基础完成 |
+| 09.9 | [MCP 脚本兼容](./docs/superpowers/plans/2026-12-15-mcp-compatibility.md) | Draft-07 基础模式、可选工具名单、工作区入口 | 基础测试已通过 |
